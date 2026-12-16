@@ -1,0 +1,567 @@
+export type NavigationTab =
+  | 'dashboard'
+  | 'patients'
+  | 'admissions'
+  | 'appointments'
+  | 'billing_cashier'
+  | 'pharmacy'
+  | 'messaging'
+  | 'users'
+  | 'settings';
+
+export type OperationalUserRole = 'gerant' | 'pharmacie' | 'pgp' | 'caissiere';
+
+export type UserRole = 'admin' | OperationalUserRole;
+
+export type UserPole = 'admin' | 'gerant' | 'bureau_entree' | 'pharmacie';
+
+export type UserService = 'all' | 'facturation' | 'caisse' | 'stock';
+
+export type BureauEntreeSubTab = 'facturation' | 'caisse';
+
+export type PharmacySubTab =
+  | 'facturation'
+  | 'caisse'
+  | 'bon_reception'
+  | 'mouvement_stock'
+  | 'inventaire_stock'
+  | 'cloture_mensuelle'
+  | 'journal_mouvements'
+  | 'synthese_ventes'
+  | 'etat_stock'
+  | 'liste_medicaments'
+  | 'lieux_stockage';
+
+export interface ManagedUserAccount {
+  id: string;
+  fullName: string;
+  email: string;
+  userRole: OperationalUserRole;
+  pole: 'gerant' | 'bureau_entree' | 'pharmacie';
+  service: 'all' | 'facturation' | 'caisse' | 'stock';
+  counterLabel: string;
+  allowedStorageLocationIds: string[];
+  active: boolean;
+  createdAt: string;
+}
+
+export interface AuthenticatedSession {
+  token: string;
+  user: {
+    id: string;
+    email: string;
+    fullName: string;
+    role: 'admin' | 'user';
+    userRole: UserRole;
+    pole: UserPole;
+    service: UserService;
+    counterLabel: string;
+    allowedStorageLocationIds?: string[];
+  };
+}
+
+export interface ActiveUserProfile {
+  id: string;
+  fullName: string;
+  userRole: UserRole;
+  roleLabel: string;
+  pole: UserPole;
+  poleLabel: string;
+  service: UserService;
+  serviceLabel: string;
+  counterLabel: string;
+  roleTitle: string;
+  permissionsSummary: string;
+  allowedStorageLocationIds?: string[];
+}
+
+export interface DocumentHeaderConfig {
+  ministryHeader: string;
+  facilityName: string;
+  facilitySubtitle: string;
+  address: string;
+  phoneStandard: string;
+  phoneEmergency: string;
+  email: string;
+  licenseNumber: string;
+  admissionHeaderNote: string;
+  centralCashierHeaderNote: string;
+  pharmacyCashierHeaderNote: string;
+  footerLegalNote: string;
+  showMinistryLine: boolean;
+  showLogoBadge: boolean;
+  logoAcronym: string;
+}
+
+export interface VitalSigns {
+  bp: string;
+  heartRate: number;
+  temperature: number;
+  spo2: number;
+  weight: number;
+  recordedAt: string;
+}
+
+export interface Patient {
+  id: string;
+  barcode?: string;
+  fullName: string;
+  birthDate: string;
+  gender: 'F' | 'M';
+  bloodGroup: 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
+  phone: string;
+  email: string;
+  address: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  insuranceProvider: string;
+  insuranceNumber: string;
+  coverageRate: number; // 0 to 100
+  allergies: string[];
+  chronicConditions: string[];
+  vitals: VitalSigns;
+  lastVisit: string;
+  status: 'Actif' | 'Hospitalisé' | 'En consultation';
+  clinicalNotes: {
+    date: string;
+    doctor: string;
+    specialty: string;
+    summary: string;
+  }[];
+}
+
+export interface Admission {
+  id: string;
+  patientId: string;
+  patientName: string;
+  patientBirthDate: string;
+  patientGender: 'F' | 'M';
+  bloodGroup: string;
+  admissionDate: string;
+  admissionTime: string;
+  type: 'Hospitalisation' | 'Urgence' | 'Observation' | 'Ambulatoire';
+  department:
+    | 'Médecine Générale'
+    | 'Pédiatrie'
+    | 'Gynécologie-Obstétrique'
+    | 'Cardiologie'
+    | 'Chirurgie';
+  roomBed: string;
+  attendingDoctor: string;
+  reason: string;
+  diagnosis: string;
+  vitalsOnEntry: {
+    bp: string;
+    pulse: number;
+    temp: number;
+    spo2: number;
+    weight: number;
+  };
+  insuranceInfo: string;
+  emergencyContact: string;
+  status: 'En cours' | 'Sortie validée' | 'Transféré';
+  dischargeDate?: string;
+  notes: string;
+}
+
+export interface Appointment {
+  id: string;
+  patientId: string;
+  patientName: string;
+  patientPhone: string;
+  doctorName: string;
+  specialty: string;
+  date: string;
+  time: string;
+  durationMinutes: number;
+  channel: 'Portail en ligne' | 'Accueil clinique' | 'Téléphone';
+  reason: string;
+  status: 'Confirmé' | 'Salle d\'attente' | 'En consultation' | 'Terminé' | 'Annulé';
+  fee: number;
+}
+
+export interface MedicalCatalogAct {
+  code: string;
+  label: string;
+  category: 'Consultation' | 'Laboratoire' | 'Imagerie' | 'Hospitalisation' | 'Soins' | 'Pharmacie';
+  defaultPrice: number;
+}
+
+export interface InvoiceItem {
+  code: string;
+  label: string;
+  category: 'Consultation' | 'Laboratoire' | 'Imagerie' | 'Hospitalisation' | 'Soins' | 'Pharmacie';
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface Invoice {
+  id: string;
+  patientId: string;
+  patientName: string;
+  doctorName: string;
+  createdAt: string;
+  items: InvoiceItem[];
+  subtotal: number;
+  insuranceCoverageRate: number;
+  insuranceAmount: number;
+  patientPayable: number;
+  status: 'En attente caisse' | 'Payée';
+  receiptId?: string;
+}
+
+export interface Receipt {
+  id: string;
+  invoiceId: string;
+  patientId: string;
+  patientName: string;
+  paidAt: string;
+  paymentMethod: 'Espèces' | 'Carte Bancaire' | 'Mobile Money' | 'Virement / Chèque';
+  amountDue: number;
+  amountReceived: number;
+  changeReturned: number;
+  cashierName: string;
+  referenceCode: string;
+  itemsSummary: string;
+}
+
+export type MedicationCategory =
+  | 'Antibiotique'
+  | 'Antalgique'
+  | 'Antipaludique'
+  | 'Cardiovasculaire'
+  | 'Soluté / Perfusion'
+  | 'Pédiatrie'
+  | 'Antidiabétique';
+
+export interface StorageLocation {
+  id: string;
+  name: string;
+  type: 'Dispensaire' | 'Urgences' | 'Hospitalisation' | 'Réserve Centrale' | 'Chambre Froide';
+  manager: string;
+}
+
+export interface PharmacySupplier {
+  id: string;
+  name: string;
+  contactName: string;
+  phone: string;
+  email: string;
+  address: string;
+}
+
+export interface MedicationSupplierPrice {
+  supplierId: string;
+  supplierName: string;
+  purchasePrice: number; // Prix d'achat unitaire (FCFA)
+  supplierRef?: string;
+  leadTimeDays?: number;
+}
+
+export interface MedicationCatalogItem {
+  id: string;
+  codeCip: string;
+  name: string;
+  dci: string;
+  formDosage: string;
+  category: MedicationCategory;
+  defaultUnitPrice: number;
+  defaultMinThreshold: number;
+  suppliers?: MedicationSupplierPrice[];
+}
+
+export interface MedicationBatch {
+  id: string;
+  catalogId?: string;
+  codeCip: string;
+  name: string;
+  dci: string;
+  formDosage: string;
+  category: MedicationCategory;
+  batchNumber: string;
+  expiryDate: string; // YYYY-MM-DD
+  stockQuantity: number;
+  minThreshold: number;
+  unitPrice: number;
+  purchasePrice?: number;
+  supplierId?: string;
+  supplierName?: string;
+  storageLocation: string;
+}
+
+export interface GoodsReceiptItem {
+  catalogId: string;
+  codeCip: string;
+  medicationName: string;
+  dci: string;
+  batchNumber: string;
+  expiryDate: string; // YYYY-MM-DD
+  storageLocation: string;
+  quantityReceived: number;
+  purchasePrice: number;
+  lineTotal: number;
+}
+
+export interface GoodsReceipt {
+  id: string;
+  receiptDate: string; // YYYY-MM-DD HH:mm
+  supplierId: string;
+  supplierName: string;
+  deliveryNoteRef: string;
+  storageLocation: string;
+  receivedBy: string;
+  notes?: string;
+  items: GoodsReceiptItem[];
+  totalPurchaseAmount: number;
+  status: 'Validé & Entré en stock';
+}
+
+export interface StockTransferItem {
+  sourceMedicationId: string;
+  catalogId?: string;
+  codeCip: string;
+  medicationName: string;
+  dci: string;
+  formDosage: string;
+  category: MedicationCategory;
+  batchNumber: string;
+  expiryDate: string; // YYYY-MM-DD
+  quantityTransferred: number;
+  unitPrice: number;
+  purchasePrice: number;
+  supplierId?: string;
+  supplierName?: string;
+}
+
+export interface StockTransfer {
+  id: string;
+  transferDate: string; // YYYY-MM-DD HH:mm
+  sourceLocation: string;
+  destinationLocation: string;
+  reference?: string;
+  reason: string;
+  initiatedBy: string;
+  items: StockTransferItem[];
+  totalQuantity: number;
+  totalPurchaseValue: number;
+  status: 'Validé & Transféré';
+}
+
+export interface InventoryCountItem {
+  medicationId: string;
+  catalogId?: string;
+  codeCip: string;
+  medicationName: string;
+  dci: string;
+  batchNumber: string;
+  expiryDate: string;
+  storageLocation: string;
+  theoreticalQuantity: number;
+  physicalQuantity: number;
+  variance: number; // physicalQuantity - theoreticalQuantity
+  purchasePrice: number;
+  varianceValue: number; // variance * purchasePrice
+  note?: string;
+}
+
+export interface StockInventory {
+  id: string;
+  inventoryDate: string; // YYYY-MM-DD HH:mm
+  storageLocation: string;
+  conductedBy: string;
+  notes?: string;
+  applyStockAdjustment: boolean;
+  items: InventoryCountItem[];
+  totalLinesCounted: number;
+  linesWithVariance: number;
+  totalTheoreticalUnits: number;
+  totalPhysicalUnits: number;
+  totalVarianceUnits: number;
+  totalVarianceValue: number;
+  status: 'Validé & Régularisé' | 'Validé (Sans ajustement)';
+}
+
+export interface MonthlyStockClosingItem {
+  medicationId: string;
+  catalogId?: string;
+  codeCip: string;
+  medicationName: string;
+  dci: string;
+  batchNumber: string;
+  expiryDate: string;
+  storageLocation: string;
+  initialStock: number;
+  entriesQty: number;
+  exitsQty: number;
+  inventoryAdjustment: number;
+  lossQty: number;
+  lossReason?: string;
+  lossValue: number;
+  stockoutDays: number;
+  finalStock: number;
+  purchasePrice: number;
+  initialStockValue: number;
+  finalStockValue: number;
+}
+
+export interface MonthlyStockClosing {
+  id: string;
+  monthKey: string; // YYYY-MM (ex: '2026-10')
+  monthLabel: string; // ex: 'Octobre 2026'
+  nextMonthKey: string; // YYYY-MM (ex: '2026-11')
+  nextMonthLabel: string; // ex: 'Novembre 2026'
+  closedAt: string; // YYYY-MM-DD HH:mm
+  closedAtEpoch?: number; // Watermark for subsequent open-month movements
+  closedBy: string;
+  notes?: string;
+  includedReceiptIds?: string[];
+  includedTransferIds?: string[];
+  includedDispensationIds?: string[];
+  includedInventoryIds?: string[];
+  items: MonthlyStockClosingItem[];
+  totalInitialUnits: number;
+  totalEntriesUnits: number;
+  totalExitsUnits: number;
+  totalAdjustmentUnits: number;
+  totalLossUnits: number;
+  totalLossValue: number;
+  totalStockoutDays: number;
+  itemsWithStockout: number;
+  totalFinalUnits: number;
+  totalInitialValue: number;
+  totalFinalValue: number;
+  status: 'Clôturé & Reporté';
+}
+
+export interface ManualStockMovement {
+  id: string;
+  timestamp: string; // YYYY-MM-DD HH:mm
+  movementType:
+    | 'Import Excel'
+    | 'Réapprovisionnement direct'
+    | 'Approvisionnement lot';
+  reference: string;
+  medicationId?: string;
+  catalogId?: string;
+  codeCip: string;
+  medicationName: string;
+  dci: string;
+  batchNumber: string;
+  storageLocation: string;
+  qtyIn: number;
+  qtyOut: number;
+  unitPurchasePrice: number;
+  operatorName: string;
+  detail: string;
+}
+
+export interface DispensationItem {
+  medicationId: string;
+  medicationName: string;
+  batchNumber: string;
+  storageLocation: string;
+  quantity: number;
+  unitPrice: number;
+  purchasePrice: number;
+  supplierName?: string;
+  posology: string;
+}
+
+export type PharmacyInvoiceStatus =
+  | 'Non validée'
+  | 'En attente Caisse Pharmacie'
+  | 'Payée & Délivrée'
+  | 'Annulée';
+
+export interface PharmacyInvoice {
+  id: string;
+  patientId: string;
+  patientName: string;
+  prescriberName: string;
+  billingAgentName: string;
+  createdAt: string;
+  items: DispensationItem[];
+  subtotal: number;
+  totalPurchaseCost?: number;
+  grossMargin?: number;
+  insuranceCoverageRate: number;
+  insuranceAmount: number;
+  patientPayable: number;
+  status: PharmacyInvoiceStatus;
+  validatedAt?: string;
+  validatedBy?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancellationReason?: string;
+  pharmacyReceiptId?: string;
+}
+
+export interface PharmacyReceipt {
+  id: string;
+  pharmacyInvoiceId: string;
+  patientId: string;
+  patientName: string;
+  paidAt: string;
+  paymentMethod: 'Espèces' | 'Carte Bancaire' | 'Mobile Money' | 'Virement / Chèque';
+  amountDue: number;
+  amountReceived: number;
+  changeReturned: number;
+  cashierName: string;
+  referenceCode: string;
+  itemsSummary: string;
+}
+
+export interface DispensationRecord {
+  id: string;
+  timestamp: string;
+  patientId: string;
+  patientName: string;
+  prescriberName: string;
+  pharmacistName: string;
+  items: DispensationItem[];
+  totalAmount: number;
+  sentToBilling: boolean;
+  pharmacyInvoiceId?: string;
+  pharmacyReceiptId?: string;
+}
+
+export interface SecureMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: string;
+  timestamp: string;
+  content: string;
+  linkedPatientId?: string;
+  linkedPatientName?: string;
+  priority: 'Normale' | 'Avis spécialisé' | 'Urgence clinique';
+}
+
+export interface PractitionerThread {
+  id: string;
+  title: string;
+  participants: string[];
+  departmentTag: string;
+  unreadCount: number;
+  messages: SecureMessage[];
+}
+
+export interface MonthlyActivityStat {
+  monthKey: string;
+  monthLabel: string;
+  monthShort: string;
+  consultations: number;
+  admissions: number;
+  onlineBookings: number;
+  revenueTotal: number;
+  cashCollected: number;
+  pharmacyDispensations: number;
+  bedOccupancyRate: number;
+  byDepartment: {
+    medecineGenerale: number;
+    pediatrie: number;
+    gynecoObstetrique: number;
+    cardiologie: number;
+    laboratoireImagerie: number;
+  };
+}

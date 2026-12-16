@@ -1,0 +1,6 @@
+{
+  "name": "GCsanté — Gestion de Centre de Santé",
+  "description": "Logiciel intégré de gestion hospitalière et clinique : dossiers patients, admissions imprimables, rendez-vous, facturation, caisse avec reçus automatisés, pharmacie et messagerie praticiens.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

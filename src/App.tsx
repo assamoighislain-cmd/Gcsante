@@ -1,0 +1,2634 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  BedDouble,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
+  CreditCard,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MessageSquareLock,
+  Pill,
+  RotateCcw,
+  Settings,
+  UserCheck,
+  UserCog,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  ActiveUserProfile,
+  Admission,
+  Appointment,
+  AuthenticatedSession,
+  BureauEntreeSubTab,
+  DispensationRecord,
+  DocumentHeaderConfig,
+  GoodsReceipt,
+  Invoice,
+  ManagedUserAccount,
+  ManualStockMovement,
+  MedicationBatch,
+  MedicationCatalogItem,
+  MonthlyActivityStat,
+  MonthlyStockClosing,
+  NavigationTab,
+  Patient,
+  PharmacyInvoice,
+  PharmacyReceipt,
+  PharmacySubTab,
+  PharmacySupplier,
+  PractitionerThread,
+  Receipt,
+  SecureMessage,
+  StockInventory,
+  StockTransfer,
+  StorageLocation,
+} from './types/gcsante';
+import {
+  INITIAL_ADMISSIONS,
+  INITIAL_APPOINTMENTS,
+  INITIAL_DISPENSATIONS,
+  INITIAL_DOCUMENT_HEADER_CONFIG,
+  INITIAL_GOODS_RECEIPTS,
+  INITIAL_INVOICES,
+  INITIAL_MEDICATION_CATALOG,
+  INITIAL_MEDICATIONS,
+  INITIAL_MONTHLY_STATS,
+  INITIAL_MONTHLY_STOCK_CLOSINGS,
+  INITIAL_PATIENTS,
+  INITIAL_PHARMACY_INVOICES,
+  INITIAL_PHARMACY_RECEIPTS,
+  INITIAL_PHARMACY_SUPPLIERS,
+  INITIAL_RECEIPTS,
+  INITIAL_STOCK_INVENTORIES,
+  INITIAL_STOCK_TRANSFERS,
+  INITIAL_STORAGE_LOCATIONS,
+  INITIAL_THREADS,
+  getPatientBarcode,
+} from './data/initialData';
+import { LoginPage } from './components/LoginPage';
+import { DashboardModule } from './components/DashboardModule';
+import { PatientsModule } from './components/PatientsModule';
+import { AdmissionsModule } from './components/AdmissionsModule';
+import { AppointmentsModule } from './components/AppointmentsModule';
+import { BillingCashierModule } from './components/BillingCashierModule';
+import { PharmacyModule } from './components/PharmacyModule';
+import { SupplierPriceSyncPayload } from './components/PharmacyGoodsReceiptView';
+import { StockExcelImportPayload } from './utils/pharmacyExcelImport';
+import { MessagingModule } from './components/MessagingModule';
+import { UsersManagementModule } from './components/UsersManagementModule';
+import { SettingsModule } from './components/SettingsModule';
+
+const STORAGE_KEY = 'gcsante_clinical_state_v3';
+
+const NAV_ITEMS: {
+  id: NavigationTab;
+  label: string;
+  breadcrumb: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    id: 'dashboard',
+    label: 'Tableau de bord',
+    breadcrumb: 'Activités Mensuelles & Statistiques',
+    icon: LayoutDashboard,
+  },
+  {
+    id: 'patients',
+    label: 'Dossiers Patients',
+    breadcrumb: 'Répertoire & Dossiers Médicaux',
+    icon: Users,
+  },
+  {
+    id: 'admissions',
+    label: 'Admissions & Fiches',
+    breadcrumb: 'Hospitalisations & Impression Fiches',
+    icon: BedDouble,
+  },
+  {
+    id: 'appointments',
+    label: 'Rendez-vous en ligne',
+    breadcrumb: 'Portail RDV & Planning Consultations',
+    icon: Calendar,
+  },
+  {
+    id: 'billing_cashier',
+    label: 'Bureau d’entrée',
+    breadcrumb: 'Bureau d’entrée',
+    icon: CreditCard,
+  },
+  {
+    id: 'pharmacy',
+    label: 'Pharmacie',
+    breadcrumb: 'Pharmacie Hospitalière',
+    icon: Pill,
+  },
+  {
+    id: 'messaging',
+    label: 'Messagerie Praticiens',
+    breadcrumb: 'Coordination Clinique Sécurisée',
+    icon: MessageSquareLock,
+  },
+  {
+    id: 'users',
+    label: 'Utilisateurs & Accès',
+    breadcrumb: 'Administration · Gestion des Comptes & Services',
+    icon: UserCog,
+  },
+  {
+    id: 'settings',
+    label: 'Paramétrage',
+    breadcrumb: 'Paramétrage · En-tête des Documents à Imprimer',
+    icon: Settings,
+  },
+];
+
+const BUREAU_ENTREE_SUB_ITEMS: {
+  id: BureauEntreeSubTab;
+  label: string;
+  breadcrumb: string;
+}[] = [
+  {
+    id: 'facturation',
+    label: 'Facturation',
+    breadcrumb: 'Service Facturation des Actes Médicaux',
+  },
+  {
+    id: 'caisse',
+    label: 'Caisse',
+    breadcrumb: 'Service Caisse Bureau d’entrée & Reçus',
+  },
+];
+
+const PHARMACY_SUB_ITEMS: {
+  id: PharmacySubTab;
+  label: string;
+  breadcrumb: string;
+}[] = [
+  {
+    id: 'facturation',
+    label: 'Facturation',
+    breadcrumb: 'Service Facturation des Médicaments (Multi-Stocks)',
+  },
+  {
+    id: 'caisse',
+    label: 'Caisse',
+    breadcrumb: 'Service Caisse Pharmacie & Reçus',
+  },
+  {
+    id: 'bon_reception',
+    label: 'Bon de réception',
+    breadcrumb: 'Réception Fournisseurs & Entrées en Stock',
+  },
+  {
+    id: 'mouvement_stock',
+    label: 'Mouvement dépôts',
+    breadcrumb: 'Mouvement Dépôt vers Dépôt (Multi-Médicaments)',
+  },
+  {
+    id: 'inventaire_stock',
+    label: 'Inventaire du stock',
+    breadcrumb: 'Inventaire Physique, Écarts & PV PDF',
+  },
+  {
+    id: 'cloture_mensuelle',
+    label: 'Clôture mensuelle',
+    breadcrumb: 'Stock Final (M-1) → Stock Initial (M) & Clôture PDF',
+  },
+  {
+    id: 'journal_mouvements',
+    label: 'Journal mouvements',
+    breadcrumb: 'Journal des Mouvements de Stock par Période & Dépôt',
+  },
+  {
+    id: 'synthese_ventes',
+    label: 'Synthèse ventes',
+    breadcrumb: 'Synthèse des Médicaments Vendus par Période & Dépôt',
+  },
+  {
+    id: 'etat_stock',
+    label: 'État du stock',
+    breadcrumb: 'État du Stock & Lots par Lieu de Stockage',
+  },
+  {
+    id: 'liste_medicaments',
+    label: 'Liste médicaments',
+    breadcrumb: 'Catalogue & Création de Médicaments',
+  },
+  {
+    id: 'lieux_stockage',
+    label: 'Lieux de stockage',
+    breadcrumb: 'Gestion des Lieux de Stockage',
+  },
+];
+
+function buildActiveUserProfile(
+  session: AuthenticatedSession | null
+): ActiveUserProfile {
+  if (!session || session.user.role === 'admin' || session.user.userRole === 'admin') {
+    return {
+      id: session?.user.id || 'USR-ADMIN',
+      fullName: session?.user.fullName || 'Administrateur GCsanté',
+      userRole: 'admin',
+      roleLabel: 'Administrateur',
+      pole: 'admin',
+      poleLabel: 'Administration',
+      service: 'all',
+      serviceLabel: 'Accès complet',
+      counterLabel: session?.user.counterLabel || 'Direction Générale',
+      roleTitle: 'Administrateur Principal',
+      permissionsSummary:
+        'Création des comptes utilisateurs, attribution des rôles et supervision complète.',
+    };
+  }
+
+  const u = session.user;
+
+  if (u.userRole === 'gerant' || u.pole === 'gerant') {
+    return {
+      id: u.id,
+      fullName: u.fullName,
+      userRole: 'gerant',
+      roleLabel: 'Gérant',
+      pole: 'gerant',
+      poleLabel: 'Gérance',
+      service: 'all',
+      serviceLabel: 'Supervision globale',
+      counterLabel: u.counterLabel || 'Direction & Gérance',
+      roleTitle: 'Gérant du Centre de Santé',
+      permissionsSummary:
+        'Supervision opérationnelle complète (Tableau de bord, Bureau d’entrée, Pharmacie, stocks et paramétrage).',
+    };
+  }
+
+  if (u.userRole === 'pgp' || u.service === 'stock') {
+    return {
+      id: u.id,
+      fullName: u.fullName,
+      userRole: 'pgp',
+      roleLabel: 'PGP',
+      pole: 'pharmacie',
+      poleLabel: 'Pharmacie',
+      service: 'stock',
+      serviceLabel: 'Gérant du stock',
+      counterLabel: u.counterLabel || 'PGP · Gérant du Stock Pharmacie',
+      roleTitle: 'PGP — Gérant du Stock Pharmacie',
+      permissionsSummary:
+        'Gestion complète du stock de la pharmacie : Bons de réception, Mouvements inter-dépôts, Inventaire, État du stock, Liste médicaments et Lieux de stockage.',
+    };
+  }
+
+  if (u.userRole === 'pharmacie' || (u.pole === 'pharmacie' && u.service === 'facturation')) {
+    return {
+      id: u.id,
+      fullName: u.fullName,
+      userRole: 'pharmacie',
+      roleLabel: 'Pharmacie',
+      pole: 'pharmacie',
+      poleLabel: 'Pharmacie',
+      service: 'facturation',
+      serviceLabel: 'Facturation',
+      counterLabel: u.counterLabel || 'Comptoir Facturation Pharmacie',
+      roleTitle: 'Pharmacie — Service Facturation',
+      permissionsSummary:
+        'Facturation des médicaments et consultation du stock sur ses lieux de stockage autorisés.',
+      allowedStorageLocationIds: u.allowedStorageLocationIds || [],
+    };
+  }
+
+  const isPharmacyCashier = u.pole === 'pharmacie';
+  return {
+    id: u.id,
+    fullName: u.fullName,
+    userRole: 'caissiere',
+    roleLabel: 'Caissière',
+    pole: isPharmacyCashier ? 'pharmacie' : 'bureau_entree',
+    poleLabel: isPharmacyCashier ? 'Pharmacie' : 'Bureau d’entrée',
+    service: 'caisse',
+    serviceLabel: 'Caisse',
+    counterLabel:
+      u.counterLabel ||
+      (isPharmacyCashier
+        ? 'Guichet Caisse Pharmacie'
+        : 'Guichet Caisse Bureau d’entrée'),
+    roleTitle: isPharmacyCashier
+      ? 'Caissière — Pharmacie'
+      : 'Caissière — Bureau d’entrée',
+    permissionsSummary: isPharmacyCashier
+      ? 'Encaissement des factures pharmacie et délivrance des reçus de caisse.'
+      : 'Encaissement des factures d’actes médicaux et délivrance des reçus.',
+  };
+}
+
+function managedUserToProfile(u: ManagedUserAccount): ActiveUserProfile {
+  if (u.userRole === 'gerant') {
+    return {
+      id: u.id,
+      fullName: u.fullName,
+      userRole: 'gerant',
+      roleLabel: 'Gérant',
+      pole: 'gerant',
+      poleLabel: 'Gérance',
+      service: 'all',
+      serviceLabel: 'Supervision globale',
+      counterLabel: u.counterLabel,
+      roleTitle: 'Gérant',
+      permissionsSummary: 'Supervision complète des opérations.',
+    };
+  }
+  if (u.userRole === 'pharmacie') {
+    return {
+      id: u.id,
+      fullName: u.fullName,
+      userRole: 'pharmacie',
+      roleLabel: 'Pharmacie',
+      pole: 'pharmacie',
+      poleLabel: 'Pharmacie',
+      service: 'facturation',
+      serviceLabel: 'Facturation',
+      counterLabel: u.counterLabel,
+      roleTitle: 'Pharmacie — Facturation',
+      permissionsSummary: 'Facturation des médicaments sur dépôts autorisés.',
+      allowedStorageLocationIds: u.allowedStorageLocationIds,
+    };
+  }
+  if (u.userRole === 'pgp') {
+    return {
+      id: u.id,
+      fullName: u.fullName,
+      userRole: 'pgp',
+      roleLabel: 'PGP',
+      pole: 'pharmacie',
+      poleLabel: 'Pharmacie',
+      service: 'stock',
+      serviceLabel: 'Gérant du stock',
+      counterLabel: u.counterLabel,
+      roleTitle: 'PGP — Gérant du Stock Pharmacie',
+      permissionsSummary:
+        'Gestion du stock pharmacie : réceptions, mouvements dépôts, inventaire et catalogue.',
+    };
+  }
+  const isPharmacyCashier = u.pole === 'pharmacie';
+  return {
+    id: u.id,
+    fullName: u.fullName,
+    userRole: 'caissiere',
+    roleLabel: 'Caissière',
+    pole: isPharmacyCashier ? 'pharmacie' : 'bureau_entree',
+    poleLabel: isPharmacyCashier ? 'Pharmacie' : 'Bureau d’entrée',
+    service: 'caisse',
+    serviceLabel: 'Caisse',
+    counterLabel: u.counterLabel,
+    roleTitle: `Caissière — ${
+      isPharmacyCashier ? 'Pharmacie' : 'Bureau d’entrée'
+    }`,
+    permissionsSummary: 'Encaissement et délivrance des reçus.',
+  };
+}
+
+export default function App() {
+  // Server-verified auth session held strictly in React memory (never persisted to localStorage)
+  const [authSession, setAuthSession] = useState<AuthenticatedSession | null>(
+    null
+  );
+  const [managedUsers, setManagedUsers] = useState<ManagedUserAccount[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+
+  const isAdmin = authSession?.user.role === 'admin';
+  const activeUser: ActiveUserProfile = buildActiveUserProfile(authSession);
+
+  const [activeTab, setActiveTab] = useState<NavigationTab>('dashboard');
+  const [bureauEntreeSubTab, setBureauEntreeSubTab] =
+    useState<BureauEntreeSubTab>('facturation');
+  const [bureauEntreeMenuOpen, setBureauEntreeMenuOpen] =
+    useState<boolean>(true);
+  const [pharmacySubTab, setPharmacySubTab] =
+    useState<PharmacySubTab>('facturation');
+  const [pharmacyMenuOpen, setPharmacyMenuOpen] = useState<boolean>(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [preselectedPatientId, setPreselectedPatientId] = useState<string | null>(
+    null
+  );
+
+  // Fetch Admin-managed user accounts strictly when authenticated as Administrator
+  useEffect(() => {
+    if (!authSession || authSession.user.role !== 'admin') {
+      setManagedUsers([]);
+      setUsersLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setUsersLoading(true);
+    fetch('/api/users', {
+      headers: {
+        Authorization: `Bearer ${authSession.token}`,
+      },
+    })
+      .then(async (res) => {
+        if (res.status === 401) {
+          if (!cancelled) setAuthSession(null);
+          return null;
+        }
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.users)) {
+          setManagedUsers(data.users);
+        }
+      })
+      .catch(() => {
+        // ignore transient network errors
+      })
+      .finally(() => {
+        if (!cancelled) setUsersLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession]);
+
+  const [patients, setPatients] = useState<Patient[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedPatients = JSON.parse(saved).patients;
+        if (Array.isArray(parsedPatients) && parsedPatients.length > 0) {
+          return parsedPatients.map((p: Patient) => ({
+            ...p,
+            barcode: getPatientBarcode(p),
+          }));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_PATIENTS;
+  });
+
+  const [admissions, setAdmissions] = useState<Admission[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved).admissions || INITIAL_ADMISSIONS;
+    } catch {
+      // ignore
+    }
+    return INITIAL_ADMISSIONS;
+  });
+
+  const [appointments, setAppointments] = useState<Appointment[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved).appointments || INITIAL_APPOINTMENTS;
+    } catch {
+      // ignore
+    }
+    return INITIAL_APPOINTMENTS;
+  });
+
+  const [invoices, setInvoices] = useState<Invoice[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved).invoices || INITIAL_INVOICES;
+    } catch {
+      // ignore
+    }
+    return INITIAL_INVOICES;
+  });
+
+  const [receipts, setReceipts] = useState<Receipt[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved).receipts || INITIAL_RECEIPTS;
+    } catch {
+      // ignore
+    }
+    return INITIAL_RECEIPTS;
+  });
+
+  const [storageLocations, setStorageLocations] = useState<StorageLocation[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved)
+          return (
+            JSON.parse(saved).storageLocations || INITIAL_STORAGE_LOCATIONS
+          );
+      } catch {
+        // ignore
+      }
+      return INITIAL_STORAGE_LOCATIONS;
+    }
+  );
+
+  const [medicationCatalog, setMedicationCatalog] = useState<
+    MedicationCatalogItem[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedCat = JSON.parse(saved).medicationCatalog;
+        if (Array.isArray(parsedCat) && parsedCat.length > 0) {
+          return parsedCat.map((item: MedicationCatalogItem) => {
+            if (Array.isArray(item.suppliers) && item.suppliers.length > 0) {
+              return item;
+            }
+            const fallback = INITIAL_MEDICATION_CATALOG.find(
+              (init) => init.id === item.id || init.codeCip === item.codeCip
+            );
+            return fallback?.suppliers
+              ? { ...item, suppliers: fallback.suppliers }
+              : item;
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_MEDICATION_CATALOG;
+  });
+
+  const [pharmacySuppliers, setPharmacySuppliers] = useState<
+    PharmacySupplier[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedSup = JSON.parse(saved).pharmacySuppliers;
+        if (Array.isArray(parsedSup) && parsedSup.length > 0) return parsedSup;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_PHARMACY_SUPPLIERS;
+  });
+
+  const [goodsReceipts, setGoodsReceipts] = useState<GoodsReceipt[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedRec = JSON.parse(saved).goodsReceipts;
+        if (Array.isArray(parsedRec)) return parsedRec;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_GOODS_RECEIPTS;
+  });
+
+  const [stockTransfers, setStockTransfers] = useState<StockTransfer[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedTr = JSON.parse(saved).stockTransfers;
+        if (Array.isArray(parsedTr)) return parsedTr;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_STOCK_TRANSFERS;
+  });
+
+  const [stockInventories, setStockInventories] = useState<StockInventory[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsedInv = JSON.parse(saved).stockInventories;
+          if (Array.isArray(parsedInv)) return parsedInv;
+        }
+      } catch {
+        // ignore
+      }
+      return INITIAL_STOCK_INVENTORIES;
+    }
+  );
+
+  const [monthlyStockClosings, setMonthlyStockClosings] = useState<
+    MonthlyStockClosing[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedClosings = JSON.parse(saved).monthlyStockClosings;
+        if (Array.isArray(parsedClosings) && parsedClosings.length > 0) {
+          return parsedClosings.map((c: MonthlyStockClosing) => {
+            const normalizedItems = (c.items || []).map((it) => ({
+              ...it,
+              lossQty: typeof it.lossQty === 'number' ? it.lossQty : 0,
+              lossValue:
+                typeof it.lossValue === 'number'
+                  ? it.lossValue
+                  : (it.lossQty || 0) * (it.purchasePrice || 0),
+              stockoutDays:
+                typeof it.stockoutDays === 'number' ? it.stockoutDays : 0,
+            }));
+            return {
+              ...c,
+              items: normalizedItems,
+              totalLossUnits:
+                typeof c.totalLossUnits === 'number'
+                  ? c.totalLossUnits
+                  : normalizedItems.reduce((s, it) => s + it.lossQty, 0),
+              totalLossValue:
+                typeof c.totalLossValue === 'number'
+                  ? c.totalLossValue
+                  : normalizedItems.reduce((s, it) => s + it.lossValue, 0),
+              totalStockoutDays:
+                typeof c.totalStockoutDays === 'number'
+                  ? c.totalStockoutDays
+                  : normalizedItems.reduce((s, it) => s + it.stockoutDays, 0),
+              itemsWithStockout:
+                typeof c.itemsWithStockout === 'number'
+                  ? c.itemsWithStockout
+                  : normalizedItems.filter((it) => it.stockoutDays > 0).length,
+            };
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_MONTHLY_STOCK_CLOSINGS;
+  });
+
+  const [manualStockMovements, setManualStockMovements] = useState<
+    ManualStockMovement[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved).manualStockMovements;
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const [medications, setMedications] = useState<MedicationBatch[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedMeds = JSON.parse(saved).medications;
+        if (Array.isArray(parsedMeds) && parsedMeds.length > 0) {
+          return parsedMeds.map((m: MedicationBatch) => {
+            if (typeof m.purchasePrice === 'number' && m.purchasePrice > 0) {
+              return m;
+            }
+            const initMatch = INITIAL_MEDICATIONS.find((im) => im.id === m.id);
+            if (initMatch?.purchasePrice) {
+              return {
+                ...m,
+                purchasePrice: initMatch.purchasePrice,
+                supplierId: m.supplierId || initMatch.supplierId,
+                supplierName: m.supplierName || initMatch.supplierName,
+              };
+            }
+            const catMatch = INITIAL_MEDICATION_CATALOG.find(
+              (c) => c.id === m.catalogId || c.codeCip === m.codeCip
+            );
+            const firstSup = catMatch?.suppliers?.[0];
+            return firstSup
+              ? {
+                  ...m,
+                  purchasePrice: firstSup.purchasePrice,
+                  supplierId: m.supplierId || firstSup.supplierId,
+                  supplierName: m.supplierName || firstSup.supplierName,
+                }
+              : m;
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_MEDICATIONS;
+  });
+
+  const [pharmacyInvoices, setPharmacyInvoices] = useState<PharmacyInvoice[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsedInv = JSON.parse(saved).pharmacyInvoices;
+          if (Array.isArray(parsedInv) && parsedInv.length > 0) {
+            return parsedInv.map((inv: PharmacyInvoice) => {
+              const items = (inv.items || []).map((it) => {
+                if (typeof it.purchasePrice === 'number' && it.purchasePrice > 0) {
+                  return it;
+                }
+                const medMatch = INITIAL_MEDICATIONS.find(
+                  (m) => m.id === it.medicationId
+                );
+                return {
+                  ...it,
+                  purchasePrice: medMatch?.purchasePrice || 0,
+                  supplierName: it.supplierName || medMatch?.supplierName,
+                };
+              });
+              const totalPurchaseCost =
+                typeof inv.totalPurchaseCost === 'number' &&
+                inv.totalPurchaseCost > 0
+                  ? inv.totalPurchaseCost
+                  : items.reduce(
+                      (s, it) => s + it.quantity * (it.purchasePrice || 0),
+                      0
+                    );
+              return {
+                ...inv,
+                items,
+                totalPurchaseCost,
+                grossMargin: inv.subtotal - totalPurchaseCost,
+              };
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return INITIAL_PHARMACY_INVOICES;
+    }
+  );
+
+  const [pharmacyReceipts, setPharmacyReceipts] = useState<PharmacyReceipt[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved)
+          return (
+            JSON.parse(saved).pharmacyReceipts || INITIAL_PHARMACY_RECEIPTS
+          );
+      } catch {
+        // ignore
+      }
+      return INITIAL_PHARMACY_RECEIPTS;
+    }
+  );
+
+  const [dispensations, setDispensations] = useState<DispensationRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved).dispensations || INITIAL_DISPENSATIONS;
+    } catch {
+      // ignore
+    }
+    return INITIAL_DISPENSATIONS;
+  });
+
+  const [threads, setThreads] = useState<PractitionerThread[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved).threads || INITIAL_THREADS;
+    } catch {
+      // ignore
+    }
+    return INITIAL_THREADS;
+  });
+
+  const [monthlyStats, setMonthlyStats] = useState<MonthlyActivityStat[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved).monthlyStats || INITIAL_MONTHLY_STATS;
+    } catch {
+      // ignore
+    }
+    return INITIAL_MONTHLY_STATS;
+  });
+
+  const [documentHeaderConfig, setDocumentHeaderConfig] =
+    useState<DocumentHeaderConfig>(() => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved)
+          return (
+            JSON.parse(saved).documentHeaderConfig ||
+            INITIAL_DOCUMENT_HEADER_CONFIG
+          );
+      } catch {
+        // ignore
+      }
+      return INITIAL_DOCUMENT_HEADER_CONFIG;
+    });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          patients,
+          admissions,
+          appointments,
+          invoices,
+          receipts,
+          storageLocations,
+          medicationCatalog,
+          pharmacySuppliers,
+          goodsReceipts,
+          stockTransfers,
+          stockInventories,
+          monthlyStockClosings,
+          manualStockMovements,
+          medications,
+          pharmacyInvoices,
+          pharmacyReceipts,
+          dispensations,
+          threads,
+          monthlyStats,
+          documentHeaderConfig,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    patients,
+    admissions,
+    appointments,
+    invoices,
+    receipts,
+    storageLocations,
+    medicationCatalog,
+    pharmacySuppliers,
+    goodsReceipts,
+    stockTransfers,
+    stockInventories,
+    monthlyStockClosings,
+    manualStockMovements,
+    medications,
+    pharmacyInvoices,
+    pharmacyReceipts,
+    dispensations,
+    threads,
+    monthlyStats,
+    documentHeaderConfig,
+  ]);
+
+  const allowedNavIds: NavigationTab[] =
+    activeUser.userRole === 'admin'
+      ? [
+          'dashboard',
+          'patients',
+          'admissions',
+          'appointments',
+          'billing_cashier',
+          'pharmacy',
+          'messaging',
+          'users',
+          'settings',
+        ]
+      : activeUser.userRole === 'gerant'
+      ? [
+          'dashboard',
+          'patients',
+          'admissions',
+          'appointments',
+          'billing_cashier',
+          'pharmacy',
+          'messaging',
+          'settings',
+        ]
+      : activeUser.userRole === 'pgp'
+      ? ['dashboard', 'pharmacy', 'messaging', 'settings']
+      : activeUser.userRole === 'pharmacie'
+      ? ['dashboard', 'pharmacy', 'messaging', 'settings']
+      : activeUser.pole === 'bureau_entree'
+      ? ['dashboard', 'billing_cashier', 'settings']
+      : ['dashboard', 'pharmacy', 'settings'];
+
+  const allowedBureauEntreeSubItems = BUREAU_ENTREE_SUB_ITEMS.filter((sub) => {
+    if (activeUser.userRole === 'admin' || activeUser.userRole === 'gerant') {
+      return true;
+    }
+    return activeUser.pole === 'bureau_entree'
+      ? sub.id === activeUser.service
+      : false;
+  });
+
+  const allowedPharmacySubItems = PHARMACY_SUB_ITEMS.filter((sub) => {
+    if (activeUser.userRole === 'admin' || activeUser.userRole === 'gerant') {
+      return true;
+    }
+    if (activeUser.pole !== 'pharmacie') return false;
+    if (activeUser.userRole === 'caissiere' || activeUser.service === 'caisse') {
+      return sub.id === 'caisse';
+    }
+    if (activeUser.userRole === 'pgp' || activeUser.service === 'stock') {
+      return sub.id !== 'facturation' && sub.id !== 'caisse';
+    }
+    return (
+      sub.id === 'facturation' ||
+      sub.id === 'journal_mouvements' ||
+      sub.id === 'synthese_ventes' ||
+      sub.id === 'etat_stock' ||
+      sub.id === 'liste_medicaments'
+    );
+  });
+
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    allowedNavIds.includes(item.id)
+  );
+
+  useEffect(() => {
+    if (!allowedNavIds.includes(activeTab)) {
+      setActiveTab(
+        activeUser.userRole === 'admin' || activeUser.userRole === 'gerant'
+          ? 'dashboard'
+          : activeUser.pole === 'bureau_entree'
+          ? 'billing_cashier'
+          : 'pharmacy'
+      );
+    }
+    if (activeUser.pole === 'bureau_entree') {
+      const targetSub: BureauEntreeSubTab =
+        activeUser.service === 'caisse' ? 'caisse' : 'facturation';
+      if (bureauEntreeSubTab !== targetSub) {
+        setBureauEntreeSubTab(targetSub);
+      }
+    } else if (activeUser.pole === 'pharmacie') {
+      const allowedSubIds = allowedPharmacySubItems.map((s) => s.id);
+      if (allowedSubIds.length > 0 && !allowedSubIds.includes(pharmacySubTab)) {
+        const defaultSub: PharmacySubTab =
+          activeUser.userRole === 'pgp'
+            ? 'etat_stock'
+            : activeUser.service === 'caisse'
+            ? 'caisse'
+            : 'facturation';
+        setPharmacySubTab(
+          allowedSubIds.includes(defaultSub) ? defaultSub : allowedSubIds[0]
+        );
+      }
+    }
+  }, [
+    activeUser.userRole,
+    activeUser.pole,
+    activeUser.service,
+    activeTab,
+    bureauEntreeSubTab,
+    pharmacySubTab,
+  ]);
+
+  const handleAuthenticated = (session: AuthenticatedSession) => {
+    setAuthSession(session);
+    setMobileMenuOpen(false);
+    setPreselectedPatientId(null);
+
+    if (
+      session.user.role === 'admin' ||
+      session.user.userRole === 'admin' ||
+      session.user.userRole === 'gerant'
+    ) {
+      setActiveTab('dashboard');
+      setBureauEntreeSubTab('facturation');
+      setPharmacySubTab('facturation');
+      setBureauEntreeMenuOpen(true);
+      setPharmacyMenuOpen(true);
+    } else if (session.user.pole === 'bureau_entree') {
+      setActiveTab('billing_cashier');
+      setBureauEntreeSubTab(
+        session.user.service === 'caisse' ? 'caisse' : 'facturation'
+      );
+      setBureauEntreeMenuOpen(true);
+    } else if (
+      session.user.userRole === 'pgp' ||
+      session.user.service === 'stock'
+    ) {
+      setActiveTab('pharmacy');
+      setPharmacySubTab('etat_stock');
+      setPharmacyMenuOpen(true);
+    } else {
+      setActiveTab('pharmacy');
+      setPharmacySubTab(
+        session.user.service === 'caisse' ? 'caisse' : 'facturation'
+      );
+      setPharmacyMenuOpen(true);
+    }
+  };
+
+  const handleLogout = async () => {
+    const token = authSession?.token;
+    setAuthSession(null);
+    setManagedUsers([]);
+    setMobileMenuOpen(false);
+    setPreselectedPatientId(null);
+    if (token) {
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      } catch {
+        // ignore network errors on logout
+      }
+    }
+  };
+
+  const handleNavigate = (tab: NavigationTab) => {
+    if (!allowedNavIds.includes(tab)) return;
+    setActiveTab(tab);
+    if (tab === 'billing_cashier') {
+      setBureauEntreeMenuOpen(true);
+      if (activeUser.pole === 'bureau_entree') {
+        setBureauEntreeSubTab(
+          activeUser.service === 'caisse' ? 'caisse' : 'facturation'
+        );
+      }
+    } else if (tab === 'pharmacy') {
+      setPharmacyMenuOpen(true);
+      if (activeUser.pole === 'pharmacie') {
+        const allowedSubIds = allowedPharmacySubItems.map((s) => s.id);
+        if (
+          allowedSubIds.length > 0 &&
+          !allowedSubIds.includes(pharmacySubTab)
+        ) {
+          setPharmacySubTab(
+            activeUser.userRole === 'pgp'
+              ? 'etat_stock'
+              : activeUser.service === 'caisse'
+              ? 'caisse'
+              : 'facturation'
+          );
+        }
+      }
+    }
+  };
+
+  const handleNavigateWithPatient = (tab: NavigationTab, patientId: string) => {
+    if (!allowedNavIds.includes(tab)) return;
+    setPreselectedPatientId(patientId);
+    handleNavigate(tab);
+  };
+
+  // Patient Handlers
+  const handleAddPatient = (newPatient: Patient) => {
+    setPatients((prev) => [newPatient, ...prev]);
+  };
+
+  const handleUpdatePatient = (updated: Patient) => {
+    setPatients((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  };
+
+  // Admission Handlers
+  const handleAddAdmission = (newAdmission: Admission) => {
+    setAdmissions((prev) => [newAdmission, ...prev]);
+    setPatients((prev) =>
+      prev.map((p) =>
+        p.id === newAdmission.patientId ? { ...p, status: 'Hospitalisé' } : p
+      )
+    );
+    setMonthlyStats((prev) =>
+      prev.map((m, idx) =>
+        idx === prev.length - 1 ? { ...m, admissions: m.admissions + 1 } : m
+      )
+    );
+  };
+
+  const handleUpdateAdmissionStatus = (
+    admissionId: string,
+    status: Admission['status']
+  ) => {
+    const target = admissions.find((a) => a.id === admissionId);
+    setAdmissions((prev) =>
+      prev.map((a) =>
+        a.id === admissionId
+          ? {
+              ...a,
+              status,
+              dischargeDate:
+                status === 'Sortie validée' ? '2026-11-03 11:00' : a.dischargeDate,
+            }
+          : a
+      )
+    );
+    if (target && status === 'Sortie validée') {
+      setPatients((prev) =>
+        prev.map((p) =>
+          p.id === target.patientId ? { ...p, status: 'Actif' } : p
+        )
+      );
+    }
+  };
+
+  // Appointment Handlers
+  const handleAddAppointment = (newApp: Appointment) => {
+    setAppointments((prev) => [newApp, ...prev]);
+    setMonthlyStats((prev) =>
+      prev.map((m, idx) =>
+        idx === prev.length - 1
+          ? {
+              ...m,
+              consultations: m.consultations + 1,
+              onlineBookings:
+                newApp.channel === 'Portail en ligne'
+                  ? m.onlineBookings + 1
+                  : m.onlineBookings,
+            }
+          : m
+      )
+    );
+  };
+
+  const handleUpdateAppointmentStatus = (
+    id: string,
+    status: Appointment['status']
+  ) => {
+    setAppointments((prev) =>
+      prev.map((app) => (app.id === id ? { ...app, status } : app))
+    );
+  };
+
+  // Medical Acts Billing & Central Cashier Handlers
+  const handleCreateInvoice = (newInvoice: Invoice) => {
+    setInvoices((prev) => [newInvoice, ...prev]);
+    setMonthlyStats((prev) =>
+      prev.map((m, idx) =>
+        idx === prev.length - 1
+          ? { ...m, revenueTotal: m.revenueTotal + newInvoice.subtotal }
+          : m
+      )
+    );
+  };
+
+  const handleProcessPayment = (invoiceId: string, newReceipt: Receipt) => {
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId
+          ? { ...inv, status: 'Payée', receiptId: newReceipt.id }
+          : inv
+      )
+    );
+    setReceipts((prev) => [newReceipt, ...prev]);
+    setMonthlyStats((prev) =>
+      prev.map((m, idx) =>
+        idx === prev.length - 1
+          ? { ...m, cashCollected: m.cashCollected + newReceipt.amountDue }
+          : m
+      )
+    );
+  };
+
+  // Pharmacy Entity 1 (Service Facturation des Médicaments) & Entity 2 (Service Caisse Pharmacie)
+  const handleSaveDraftPharmacyInvoice = (invoice: PharmacyInvoice) => {
+    const draftInvoice: PharmacyInvoice = {
+      ...invoice,
+      status: 'Non validée',
+    };
+    setPharmacyInvoices((prev) => {
+      const exists = prev.some((i) => i.id === draftInvoice.id);
+      if (exists) {
+        return prev.map((i) =>
+          i.id === draftInvoice.id && i.status === 'Non validée'
+            ? draftInvoice
+            : i
+        );
+      }
+      return [draftInvoice, ...prev];
+    });
+  };
+
+  const handleEmitPharmacyInvoice = (invoice: PharmacyInvoice) => {
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const validatedInvoice: PharmacyInvoice = {
+      ...invoice,
+      status: 'En attente Caisse Pharmacie',
+      validatedAt: invoice.validatedAt || nowStr,
+      validatedBy: invoice.validatedBy || invoice.billingAgentName,
+    };
+    setPharmacyInvoices((prev) => {
+      const exists = prev.some((i) => i.id === validatedInvoice.id);
+      if (exists) {
+        return prev.map((i) =>
+          i.id === validatedInvoice.id ? validatedInvoice : i
+        );
+      }
+      return [validatedInvoice, ...prev];
+    });
+    setMonthlyStats((prev) =>
+      prev.map((m, idx) =>
+        idx === prev.length - 1
+          ? { ...m, revenueTotal: m.revenueTotal + validatedInvoice.subtotal }
+          : m
+      )
+    );
+  };
+
+  const handleValidatePharmacyInvoice = (
+    invoiceId: string,
+    validatedBy: string
+  ) => {
+    const target = pharmacyInvoices.find(
+      (i) => i.id === invoiceId && i.status === 'Non validée'
+    );
+    if (!target) return;
+
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    setPharmacyInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId && inv.status === 'Non validée'
+          ? {
+              ...inv,
+              status: 'En attente Caisse Pharmacie',
+              validatedAt: nowStr,
+              validatedBy,
+            }
+          : inv
+      )
+    );
+    setMonthlyStats((prev) =>
+      prev.map((m, idx) =>
+        idx === prev.length - 1
+          ? { ...m, revenueTotal: m.revenueTotal + target.subtotal }
+          : m
+      )
+    );
+  };
+
+  const handleDeletePharmacyInvoice = (invoiceId: string) => {
+    setPharmacyInvoices((prev) =>
+      prev.filter(
+        (inv) => !(inv.id === invoiceId && inv.status === 'Non validée')
+      )
+    );
+  };
+
+  const handleCancelPharmacyInvoice = (
+    invoiceId: string,
+    cancelledBy: string,
+    reason: string
+  ) => {
+    const target = pharmacyInvoices.find(
+      (inv) =>
+        inv.id === invoiceId &&
+        (inv.status === 'En attente Caisse Pharmacie' ||
+          inv.status === 'Payée & Délivrée')
+    );
+    if (!target) return;
+
+    const wasPaidAndDispensed = target.status === 'Payée & Délivrée';
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+    setPharmacyInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId
+          ? {
+              ...inv,
+              status: 'Annulée',
+              cancelledAt: nowStr,
+              cancelledBy,
+              cancellationReason: reason.trim() || 'Annulation par le pharmacien',
+            }
+          : inv
+      )
+    );
+
+    if (wasPaidAndDispensed) {
+      // Restock dispensed batch quantities and remove the associated dispensation
+      setMedications((prev) =>
+        prev.map((med) => {
+          const matchingLines = target.items.filter(
+            (it) => it.medicationId === med.id
+          );
+          if (matchingLines.length === 0) return med;
+          const totalRestored = matchingLines.reduce(
+            (sum, it) => sum + it.quantity,
+            0
+          );
+          return {
+            ...med,
+            stockQuantity: med.stockQuantity + totalRestored,
+          };
+        })
+      );
+      setDispensations((prev) =>
+        prev.filter((d) => d.pharmacyInvoiceId !== invoiceId)
+      );
+      setMonthlyStats((prev) =>
+        prev.map((m, idx) =>
+          idx === prev.length - 1
+            ? {
+                ...m,
+                revenueTotal: Math.max(0, m.revenueTotal - target.subtotal),
+                cashCollected: Math.max(
+                  0,
+                  m.cashCollected - target.patientPayable
+                ),
+                pharmacyDispensations: Math.max(0, m.pharmacyDispensations - 1),
+              }
+            : m
+        )
+      );
+    } else {
+      setMonthlyStats((prev) =>
+        prev.map((m, idx) =>
+          idx === prev.length - 1
+            ? {
+                ...m,
+                revenueTotal: Math.max(0, m.revenueTotal - target.subtotal),
+              }
+            : m
+        )
+      );
+    }
+  };
+
+  const handleSettlePharmacyInvoice = (
+    invoiceId: string,
+    receipt: PharmacyReceipt,
+    dispensation: DispensationRecord
+  ) => {
+    setPharmacyInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId
+          ? {
+              ...inv,
+              status: 'Payée & Délivrée',
+              pharmacyReceiptId: receipt.id,
+            }
+          : inv
+      )
+    );
+    setPharmacyReceipts((prev) => [receipt, ...prev]);
+    setDispensations((prev) => [dispensation, ...prev]);
+
+    // Decrement stock for each medication item from its specific storageLocation / batch
+    setMedications((prev) =>
+      prev.map((med) => {
+        const matchingLines = dispensation.items.filter(
+          (it) => it.medicationId === med.id
+        );
+        if (matchingLines.length === 0) return med;
+        const totalTakenFromBatch = matchingLines.reduce(
+          (sum, it) => sum + it.quantity,
+          0
+        );
+        return {
+          ...med,
+          stockQuantity: Math.max(0, med.stockQuantity - totalTakenFromBatch),
+        };
+      })
+    );
+
+    setMonthlyStats((prev) =>
+      prev.map((m, idx) =>
+        idx === prev.length - 1
+          ? {
+              ...m,
+              cashCollected: m.cashCollected + receipt.amountDue,
+              pharmacyDispensations: m.pharmacyDispensations + 1,
+            }
+          : m
+      )
+    );
+  };
+
+  const handleRestockMedication = (medicationId: string, addedQty: number) => {
+    const target = medications.find((m) => m.id === medicationId);
+    setMedications((prev) =>
+      prev.map((m) =>
+        m.id === medicationId
+          ? { ...m, stockQuantity: m.stockQuantity + addedQty }
+          : m
+      )
+    );
+    if (target && addedQty > 0) {
+      const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      setManualStockMovements((prev) => [
+        {
+          id: `MAN-RSK-${Date.now()}`,
+          timestamp: nowStr,
+          movementType: 'Réapprovisionnement direct',
+          reference: `RSK-${Date.now().toString().slice(-5)}`,
+          medicationId: target.id,
+          catalogId: target.catalogId,
+          codeCip: target.codeCip,
+          medicationName: target.name,
+          dci: target.dci,
+          batchNumber: target.batchNumber,
+          storageLocation: target.storageLocation,
+          qtyIn: addedQty,
+          qtyOut: 0,
+          unitPurchasePrice: target.purchasePrice || 0,
+          operatorName: `${activeUser.fullName} (${activeUser.roleLabel})`,
+          detail: `Réapprovisionnement rapide (+${addedQty} u.)`,
+        },
+        ...prev,
+      ]);
+    }
+  };
+
+  const handleAddMedicationBatch = (batch: MedicationBatch) => {
+    setMedications((prev) => [batch, ...prev]);
+    if (batch.stockQuantity > 0) {
+      const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      setManualStockMovements((prev) => [
+        {
+          id: `MAN-LOT-${Date.now()}`,
+          timestamp: nowStr,
+          movementType: 'Approvisionnement lot',
+          reference: batch.batchNumber,
+          medicationId: batch.id,
+          catalogId: batch.catalogId,
+          codeCip: batch.codeCip,
+          medicationName: batch.name,
+          dci: batch.dci,
+          batchNumber: batch.batchNumber,
+          storageLocation: batch.storageLocation,
+          qtyIn: batch.stockQuantity,
+          qtyOut: 0,
+          unitPurchasePrice: batch.purchasePrice || 0,
+          operatorName: `${activeUser.fullName} (${activeUser.roleLabel})`,
+          detail: `Entrée nouveau lot dans ${batch.storageLocation}`,
+        },
+        ...prev,
+      ]);
+    }
+  };
+
+  const handleCreateCatalogMedication = (
+    catalogItem: MedicationCatalogItem,
+    initialBatches: MedicationBatch[]
+  ) => {
+    setMedicationCatalog((prev) => [catalogItem, ...prev]);
+    if (initialBatches.length > 0) {
+      setMedications((prev) => [...initialBatches, ...prev]);
+    }
+  };
+
+  const handleUpdateCatalogMedication = (
+    updatedCatalogItem: MedicationCatalogItem,
+    updatedBatches: MedicationBatch[]
+  ) => {
+    setMedicationCatalog((prev) =>
+      prev.map((c) => (c.id === updatedCatalogItem.id ? updatedCatalogItem : c))
+    );
+    setMedications(updatedBatches);
+  };
+
+  const handleAddStorageLocation = (location: StorageLocation) => {
+    setStorageLocations((prev) => [...prev, location]);
+  };
+
+  const handleAddPharmacySupplier = (supplier: PharmacySupplier) => {
+    setPharmacySuppliers((prev) => [...prev, supplier]);
+  };
+
+  const handleCreateGoodsReceipt = (
+    receipt: GoodsReceipt,
+    createdBatches: MedicationBatch[],
+    supplierPriceUpdates: SupplierPriceSyncPayload[]
+  ) => {
+    setGoodsReceipts((prev) => [receipt, ...prev]);
+
+    // Merge received batches into stock (increment if same catalogId + batchNumber + storageLocation)
+    setMedications((prev) => {
+      const updated = [...prev];
+      const toPrepend: MedicationBatch[] = [];
+
+      for (const incoming of createdBatches) {
+        const matchIdx = updated.findIndex(
+          (m) =>
+            (m.catalogId === incoming.catalogId || m.codeCip === incoming.codeCip) &&
+            m.batchNumber.toLowerCase() === incoming.batchNumber.toLowerCase() &&
+            m.storageLocation === incoming.storageLocation
+        );
+        if (matchIdx > -1) {
+          updated[matchIdx] = {
+            ...updated[matchIdx],
+            stockQuantity: updated[matchIdx].stockQuantity + incoming.stockQuantity,
+            expiryDate: incoming.expiryDate,
+            purchasePrice: incoming.purchasePrice,
+            supplierId: incoming.supplierId,
+            supplierName: incoming.supplierName,
+          };
+        } else {
+          toPrepend.push(incoming);
+        }
+      }
+      return [...toPrepend, ...updated];
+    });
+
+    // Update or add supplier-specific purchase prices on catalog items
+    if (supplierPriceUpdates.length > 0) {
+      setMedicationCatalog((prev) =>
+        prev.map((cat) => {
+          const matchingUpdates = supplierPriceUpdates.filter(
+            (u) => u.catalogId === cat.id
+          );
+          if (matchingUpdates.length === 0) return cat;
+          let nextSuppliers = [...(cat.suppliers || [])];
+          for (const upd of matchingUpdates) {
+            const idx = nextSuppliers.findIndex(
+              (s) => s.supplierId === upd.supplierId
+            );
+            if (idx > -1) {
+              nextSuppliers[idx] = {
+                ...nextSuppliers[idx],
+                supplierName: upd.supplierName,
+                purchasePrice: upd.purchasePrice,
+              };
+            } else {
+              nextSuppliers.push({
+                supplierId: upd.supplierId,
+                supplierName: upd.supplierName,
+                purchasePrice: upd.purchasePrice,
+              });
+            }
+          }
+          return { ...cat, suppliers: nextSuppliers };
+        })
+      );
+    }
+  };
+
+  const handleCreateStockTransfer = (transfer: StockTransfer) => {
+    setStockTransfers((prev) => [transfer, ...prev]);
+
+    setMedications((prev) => {
+      const next = [...prev];
+      const toPrepend: MedicationBatch[] = [];
+
+      for (const item of transfer.items) {
+        // 1. Decrement quantity on source depot batch
+        const sourceIdx = next.findIndex(
+          (m) => m.id === item.sourceMedicationId
+        );
+        let sourceMinThreshold = 10;
+        if (sourceIdx > -1) {
+          sourceMinThreshold = next[sourceIdx].minThreshold;
+          next[sourceIdx] = {
+            ...next[sourceIdx],
+            stockQuantity: Math.max(
+              0,
+              next[sourceIdx].stockQuantity - item.quantityTransferred
+            ),
+          };
+        }
+
+        // 2. Credit destination depot (merge matching batch or create new lot in destination depot)
+        const destIdx = next.findIndex(
+          (m) =>
+            m.storageLocation === transfer.destinationLocation &&
+            ((item.catalogId && m.catalogId === item.catalogId) ||
+              m.codeCip === item.codeCip) &&
+            m.batchNumber.toLowerCase() === item.batchNumber.toLowerCase()
+        );
+
+        if (destIdx > -1) {
+          next[destIdx] = {
+            ...next[destIdx],
+            stockQuantity:
+              next[destIdx].stockQuantity + item.quantityTransferred,
+            expiryDate: item.expiryDate,
+            purchasePrice:
+              item.purchasePrice > 0
+                ? item.purchasePrice
+                : next[destIdx].purchasePrice,
+            supplierId: item.supplierId || next[destIdx].supplierId,
+            supplierName: item.supplierName || next[destIdx].supplierName,
+          };
+        } else {
+          // Also check if already staged in toPrepend for the same transfer
+          const stagedIdx = toPrepend.findIndex(
+            (m) =>
+              m.storageLocation === transfer.destinationLocation &&
+              ((item.catalogId && m.catalogId === item.catalogId) ||
+                m.codeCip === item.codeCip) &&
+              m.batchNumber.toLowerCase() === item.batchNumber.toLowerCase()
+          );
+          if (stagedIdx > -1) {
+            toPrepend[stagedIdx] = {
+              ...toPrepend[stagedIdx],
+              stockQuantity:
+                toPrepend[stagedIdx].stockQuantity + item.quantityTransferred,
+            };
+          } else {
+            toPrepend.push({
+              id: `MED-MVT-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+              catalogId: item.catalogId,
+              codeCip: item.codeCip,
+              name: item.medicationName,
+              dci: item.dci,
+              formDosage: item.formDosage,
+              category: item.category,
+              batchNumber: item.batchNumber,
+              expiryDate: item.expiryDate,
+              stockQuantity: item.quantityTransferred,
+              minThreshold: sourceMinThreshold,
+              unitPrice: item.unitPrice,
+              purchasePrice: item.purchasePrice,
+              supplierId: item.supplierId,
+              supplierName: item.supplierName,
+              storageLocation: transfer.destinationLocation,
+            });
+          }
+        }
+      }
+
+      return [...toPrepend, ...next];
+    });
+  };
+
+  const handleCreateStockInventory = (inventory: StockInventory) => {
+    setStockInventories((prev) => [inventory, ...prev]);
+
+    if (inventory.applyStockAdjustment) {
+      const physicalMap = new Map<string, number>();
+      for (const item of inventory.items) {
+        physicalMap.set(item.medicationId, item.physicalQuantity);
+      }
+      setMedications((prev) =>
+        prev.map((m) =>
+          physicalMap.has(m.id)
+            ? { ...m, stockQuantity: Math.max(0, physicalMap.get(m.id) ?? m.stockQuantity) }
+            : m
+        )
+      );
+    }
+  };
+
+  const handleCloseMonthlyStock = (closing: MonthlyStockClosing) => {
+    setMonthlyStockClosings((prev) => [
+      closing,
+      ...prev.filter((c) => c.monthKey !== closing.monthKey),
+    ]);
+
+    // Deduct declared monthly losses from live batch quantities so next month's Initial Stock === live stock
+    const lossUpdatedFinalStock = new Map<string, number>();
+    for (const item of closing.items) {
+      if ((item.lossQty || 0) > 0) {
+        lossUpdatedFinalStock.set(item.medicationId, item.finalStock);
+      }
+    }
+    if (lossUpdatedFinalStock.size > 0) {
+      setMedications((prev) =>
+        prev.map((m) =>
+          lossUpdatedFinalStock.has(m.id)
+            ? {
+                ...m,
+                stockQuantity: Math.max(
+                  0,
+                  lossUpdatedFinalStock.get(m.id) ?? m.stockQuantity
+                ),
+              }
+            : m
+        )
+      );
+    }
+  };
+
+  const handleImportStockExcel = (payload: StockExcelImportPayload) => {
+    const validRows = payload.rows.filter((r) => r.valid);
+    if (validRows.length === 0) return;
+
+    // 1. Register any brand-new medications into the catalog first
+    const newCatalogMap = new Map<string, MedicationCatalogItem>();
+    const existingCatalogKeys = new Map<string, string>();
+    for (const c of medicationCatalog) {
+      if (c.codeCip) existingCatalogKeys.set(`cip:${c.codeCip.toLowerCase()}`, c.id);
+      existingCatalogKeys.set(`name:${c.name.toLowerCase()}`, c.id);
+    }
+
+    const baseCatalogIndex = medicationCatalog.length;
+    const resolvedCatalogIdByRow = new Map<number, string>();
+
+    for (const row of validRows) {
+      const cipKey = row.codeCip ? `cip:${row.codeCip.toLowerCase()}` : '';
+      const nameKey = `name:${row.name.toLowerCase()}`;
+      const existingId =
+        row.catalogId ||
+        (cipKey ? existingCatalogKeys.get(cipKey) : undefined) ||
+        existingCatalogKeys.get(nameKey);
+
+      if (existingId) {
+        resolvedCatalogIdByRow.set(row.rowNumber, existingId);
+      } else {
+        const dedupeKey = cipKey || nameKey;
+        let created = newCatalogMap.get(dedupeKey);
+        if (!created) {
+          const newId = `CAT-MED-IMP-${Date.now().toString().slice(-4)}-${
+            baseCatalogIndex + newCatalogMap.size + 1
+          }`;
+          created = {
+            id: newId,
+            codeCip: row.codeCip,
+            name: row.name,
+            dci: row.dci,
+            formDosage: row.formDosage,
+            category: row.category,
+            defaultUnitPrice: row.unitPrice,
+            defaultMinThreshold: row.minThreshold,
+            suppliers:
+              row.supplierId && row.supplierName && row.purchasePrice > 0
+                ? [
+                    {
+                      supplierId: row.supplierId,
+                      supplierName: row.supplierName,
+                      purchasePrice: row.purchasePrice,
+                    },
+                  ]
+                : [],
+          };
+          newCatalogMap.set(dedupeKey, created);
+          if (cipKey) existingCatalogKeys.set(cipKey, created.id);
+          existingCatalogKeys.set(nameKey, created.id);
+        }
+        resolvedCatalogIdByRow.set(row.rowNumber, created.id);
+      }
+    }
+
+    if (newCatalogMap.size > 0) {
+      setMedicationCatalog((prev) => [
+        ...Array.from(newCatalogMap.values()),
+        ...prev,
+      ]);
+    }
+
+    // 2. Apply imported batches strictly to payload.storageLocation
+    const nowStamp = Date.now();
+    setMedications((prev) => {
+      const baseList =
+        payload.importMode === 'replace_location'
+          ? prev.filter((m) => m.storageLocation !== payload.storageLocation)
+          : [...prev];
+
+      const toPrepend: MedicationBatch[] = [];
+
+      validRows.forEach((row, idx) => {
+        const resolvedCatId = resolvedCatalogIdByRow.get(row.rowNumber);
+        const matchesBatch = (m: MedicationBatch) =>
+          m.storageLocation === payload.storageLocation &&
+          ((resolvedCatId && m.catalogId === resolvedCatId) ||
+            (row.codeCip &&
+              m.codeCip.toLowerCase() === row.codeCip.toLowerCase()) ||
+            m.name.toLowerCase() === row.name.toLowerCase()) &&
+          m.batchNumber.toLowerCase() === row.batchNumber.toLowerCase();
+
+        const existingIdx = baseList.findIndex(matchesBatch);
+        if (existingIdx > -1) {
+          const existing = baseList[existingIdx];
+          baseList[existingIdx] = {
+            ...existing,
+            catalogId: resolvedCatId || existing.catalogId,
+            expiryDate: row.expiryDate || existing.expiryDate,
+            stockQuantity:
+              payload.importMode === 'merge_add'
+                ? existing.stockQuantity + row.stockQuantity
+                : row.stockQuantity,
+            minThreshold: row.minThreshold,
+            unitPrice: row.unitPrice,
+            purchasePrice:
+              row.purchasePrice > 0
+                ? row.purchasePrice
+                : existing.purchasePrice,
+            supplierId: row.supplierId || existing.supplierId,
+            supplierName: row.supplierName || existing.supplierName,
+          };
+          return;
+        }
+
+        const stagedIdx = toPrepend.findIndex(matchesBatch);
+        if (stagedIdx > -1) {
+          toPrepend[stagedIdx] = {
+            ...toPrepend[stagedIdx],
+            stockQuantity:
+              payload.importMode === 'merge_replace'
+                ? row.stockQuantity
+                : toPrepend[stagedIdx].stockQuantity + row.stockQuantity,
+          };
+          return;
+        }
+
+        toPrepend.push({
+          id: `MED-XLS-${nowStamp}-${idx + 1}`,
+          catalogId: resolvedCatId,
+          codeCip: row.codeCip,
+          name: row.name,
+          dci: row.dci,
+          formDosage: row.formDosage,
+          category: row.category,
+          batchNumber: row.batchNumber,
+          expiryDate: row.expiryDate,
+          stockQuantity: row.stockQuantity,
+          minThreshold: row.minThreshold,
+          unitPrice: row.unitPrice,
+          purchasePrice: row.purchasePrice,
+          supplierId: row.supplierId,
+          supplierName: row.supplierName,
+          storageLocation: payload.storageLocation,
+        });
+      });
+
+      return [...toPrepend, ...baseList];
+    });
+
+    // 3. Log Excel import entries into manualStockMovements for Journal des mouvements traceability
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const importRef = `XLS-${nowStamp.toString().slice(-6)}`;
+    const loggedMovements: ManualStockMovement[] = validRows
+      .filter((row) => row.stockQuantity > 0)
+      .map((row, idx) => ({
+        id: `MAN-XLS-${nowStamp}-${idx + 1}`,
+        timestamp: nowStr,
+        movementType: 'Import Excel',
+        reference: importRef,
+        catalogId: resolvedCatalogIdByRow.get(row.rowNumber),
+        codeCip: row.codeCip,
+        medicationName: row.name,
+        dci: row.dci,
+        batchNumber: row.batchNumber,
+        storageLocation: payload.storageLocation,
+        qtyIn: row.stockQuantity,
+        qtyOut: 0,
+        unitPurchasePrice: row.purchasePrice,
+        operatorName: `${activeUser.fullName} (${activeUser.roleLabel})`,
+        detail: `Import Excel (${payload.fileName})`,
+      }));
+    if (loggedMovements.length > 0) {
+      setManualStockMovements((prev) => [...loggedMovements, ...prev]);
+    }
+  };
+
+  const handleUpdateUserStorageLocations = async (
+    userId: string,
+    locationIds: string[]
+  ) => {
+    if (!authSession || authSession.user.role !== 'admin') return;
+    if (locationIds.length === 0) return;
+
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authSession.token}`,
+        },
+        body: JSON.stringify({ allowedStorageLocationIds: locationIds }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.user) {
+        setManagedUsers((prev) =>
+          prev.map((u) => (u.id === data.user.id ? data.user : u))
+        );
+      }
+    } catch {
+      // ignore transient network errors
+    }
+  };
+
+  // Secure Messaging Handlers
+  const handleSendMessage = (threadId: string, message: SecureMessage) => {
+    setThreads((prev) =>
+      prev.map((thr) =>
+        thr.id === threadId
+          ? { ...thr, messages: [...thr.messages, message] }
+          : thr
+      )
+    );
+  };
+
+  const handleCreateThread = (newThread: PractitionerThread) => {
+    setThreads((prev) => [newThread, ...prev]);
+  };
+
+  const handleResetDemo = () => {
+    if (!isAdmin) return;
+    localStorage.removeItem(STORAGE_KEY);
+    setPatients(INITIAL_PATIENTS);
+    setAdmissions(INITIAL_ADMISSIONS);
+    setAppointments(INITIAL_APPOINTMENTS);
+    setInvoices(INITIAL_INVOICES);
+    setReceipts(INITIAL_RECEIPTS);
+    setStorageLocations(INITIAL_STORAGE_LOCATIONS);
+    setMedicationCatalog(INITIAL_MEDICATION_CATALOG);
+    setPharmacySuppliers(INITIAL_PHARMACY_SUPPLIERS);
+    setGoodsReceipts(INITIAL_GOODS_RECEIPTS);
+    setStockTransfers(INITIAL_STOCK_TRANSFERS);
+    setStockInventories(INITIAL_STOCK_INVENTORIES);
+    setMonthlyStockClosings(INITIAL_MONTHLY_STOCK_CLOSINGS);
+    setManualStockMovements([]);
+    setMedications(INITIAL_MEDICATIONS);
+    setPharmacyInvoices(INITIAL_PHARMACY_INVOICES);
+    setPharmacyReceipts(INITIAL_PHARMACY_RECEIPTS);
+    setDispensations(INITIAL_DISPENSATIONS);
+    setThreads(INITIAL_THREADS);
+    setMonthlyStats(INITIAL_MONTHLY_STATS);
+    setDocumentHeaderConfig(INITIAL_DOCUMENT_HEADER_CONFIG);
+  };
+
+  const currentNav =
+    NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+  const currentBureauEntreeSub =
+    BUREAU_ENTREE_SUB_ITEMS.find((s) => s.id === bureauEntreeSubTab) ||
+    BUREAU_ENTREE_SUB_ITEMS[0];
+  const currentPharmacySub =
+    PHARMACY_SUB_ITEMS.find((s) => s.id === pharmacySubTab) ||
+    PHARMACY_SUB_ITEMS[0];
+  const pendingCashierCount = invoices.filter(
+    (i) => i.status === 'En attente caisse'
+  ).length;
+  const pendingPharmacyCashierCount = pharmacyInvoices.filter(
+    (i) => i.status === 'En attente Caisse Pharmacie'
+  ).length;
+
+  const pharmacyBillingUsers: ActiveUserProfile[] = managedUsers
+    .filter((u) => u.userRole === 'pharmacie')
+    .map(managedUserToProfile);
+
+  // Opening Gate: Require authentication before rendering the application workspace
+  if (!authSession) {
+    return <LoginPage onAuthenticated={handleAuthenticated} />;
+  }
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Desktop Sidebar (260px) */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-slate-900 text-slate-100 border-r border-slate-800 no-print">
+        {/* Brand Wordmark */}
+        <div className="h-16 px-6 flex items-center justify-between border-b border-slate-800">
+          <button
+            type="button"
+            onClick={() => handleNavigate('dashboard')}
+            className="flex items-center gap-2.5 text-left cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center text-white">
+              <Activity className="w-4 h-4" />
+            </div>
+            <span className="text-lg font-bold tracking-tight text-white font-display whitespace-nowrap">
+              GCsanté
+            </span>
+          </button>
+        </div>
+
+        {/* Navigation Links (strictly filtered by active user pole + service) */}
+        <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
+          {visibleNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+
+            if (item.id === 'billing_cashier') {
+              return (
+                <div key={item.id} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeTab !== 'billing_cashier') {
+                        handleNavigate('billing_cashier');
+                      } else {
+                        setBureauEntreeMenuOpen((prev) => !prev);
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isActive
+                        ? 'bg-slate-800 text-white font-semibold'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {activeUser.service === 'caisse' &&
+                        pendingCashierCount > 0 && (
+                          <span className="font-mono text-[11px] tabular-nums text-teal-400">
+                            ({pendingCashierCount})
+                          </span>
+                        )}
+                      {bureauEntreeMenuOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                    </span>
+                  </button>
+
+                  {bureauEntreeMenuOpen && (
+                    <div className="ml-5 pl-3 border-l border-slate-800 space-y-0.5 py-1">
+                      {allowedBureauEntreeSubItems.map((sub) => {
+                        const isSubActive =
+                          activeTab === 'billing_cashier' &&
+                          bureauEntreeSubTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('billing_cashier');
+                              setBureauEntreeSubTab(sub.id);
+                            }}
+                            className={`w-full flex items-center justify-between px-3 py-2 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              isSubActive
+                                ? 'bg-teal-600 text-white font-semibold'
+                                : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200 font-medium'
+                            }`}
+                          >
+                            <span>{sub.label}</span>
+                            {sub.id === 'caisse' && pendingCashierCount > 0 && (
+                              <span
+                                className={`font-mono text-[11px] tabular-nums ${
+                                  isSubActive
+                                    ? 'text-white opacity-95'
+                                    : 'text-teal-400'
+                                }`}
+                              >
+                                ({pendingCashierCount})
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (item.id === 'pharmacy') {
+              return (
+                <div key={item.id} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeTab !== 'pharmacy') {
+                        handleNavigate('pharmacy');
+                      } else {
+                        setPharmacyMenuOpen((prev) => !prev);
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isActive
+                        ? 'bg-slate-800 text-white font-semibold'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {activeUser.service === 'caisse' &&
+                        pendingPharmacyCashierCount > 0 && (
+                          <span className="font-mono text-[11px] tabular-nums text-teal-400">
+                            ({pendingPharmacyCashierCount})
+                          </span>
+                        )}
+                      {pharmacyMenuOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                    </span>
+                  </button>
+
+                  {pharmacyMenuOpen && (
+                    <div className="ml-5 pl-3 border-l border-slate-800 space-y-0.5 py-1">
+                      {allowedPharmacySubItems.map((sub) => {
+                        const isSubActive =
+                          activeTab === 'pharmacy' && pharmacySubTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('pharmacy');
+                              setPharmacySubTab(sub.id);
+                            }}
+                            className={`w-full flex items-center justify-between px-3 py-2 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              isSubActive
+                                ? 'bg-teal-600 text-white font-semibold'
+                                : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200 font-medium'
+                            }`}
+                          >
+                            <span>{sub.label}</span>
+                            {sub.id === 'caisse' &&
+                              pendingPharmacyCashierCount > 0 && (
+                                <span
+                                  className={`font-mono text-[11px] tabular-nums ${
+                                    isSubActive
+                                      ? 'text-white opacity-95'
+                                      : 'text-teal-400'
+                                  }`}
+                                >
+                                  ({pendingPharmacyCashierCount})
+                                </span>
+                              )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isActive
+                    ? 'bg-teal-600 text-white font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Sidebar Footer: Authenticated User & Logout */}
+        <div className="p-4 border-t border-slate-800 space-y-2.5">
+          <div className="text-xs space-y-0.5">
+            <p className="text-[10px] uppercase tracking-wider font-semibold text-teal-400">
+              {activeUser.roleLabel} · {activeUser.serviceLabel}
+            </p>
+            <p className="font-semibold text-white truncate">
+              {activeUser.fullName}
+            </p>
+            <p className="text-slate-400 text-[11px] truncate">
+              {authSession.user.email}
+            </p>
+          </div>
+
+          {isAdmin ? (
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                title="Réinitialiser les données démo"
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" />
+                Réinit.
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium text-slate-200 bg-slate-800 hover:bg-red-900/70 hover:text-white rounded-md transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <LogOut className="w-3 h-3 shrink-0" />
+                Déconnexion
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-medium text-slate-200 bg-slate-800 hover:bg-red-900/70 hover:text-white rounded-md transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              Se déconnecter
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Mobile Drawer Overlay */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
+          <div
+            className="fixed inset-0 bg-slate-900/60"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="relative w-64 max-w-xs bg-slate-900 text-white flex flex-col justify-between p-4 z-10 overflow-y-auto">
+            <div>
+              <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+                <span className="text-lg font-bold font-display">GCsanté</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="p-1 text-slate-400 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <nav className="mt-4 space-y-1">
+                {visibleNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+
+                  if (item.id === 'billing_cashier') {
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBureauEntreeMenuOpen((prev) => !prev)
+                          }
+                          className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                            isActive
+                              ? 'bg-slate-800 text-white font-semibold'
+                              : 'text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="flex items-center gap-3">
+                            <Icon className="w-4 h-4 shrink-0" />
+                            <span>{item.label}</span>
+                          </span>
+                          {bureauEntreeMenuOpen ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                          )}
+                        </button>
+                        {bureauEntreeMenuOpen && (
+                          <div className="ml-5 pl-3 border-l border-slate-800 space-y-0.5 py-1">
+                            {allowedBureauEntreeSubItems.map((sub) => {
+                              const isSubActive =
+                                activeTab === 'billing_cashier' &&
+                                bureauEntreeSubTab === sub.id;
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveTab('billing_cashier');
+                                    setBureauEntreeSubTab(sub.id);
+                                    setMobileMenuOpen(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between px-3 py-2 text-xs rounded-md whitespace-nowrap ${
+                                    isSubActive
+                                      ? 'bg-teal-600 text-white font-semibold'
+                                      : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                                  }`}
+                                >
+                                  <span>{sub.label}</span>
+                                  {sub.id === 'caisse' &&
+                                    pendingCashierCount > 0 && (
+                                      <span className="font-mono text-[11px] tabular-nums">
+                                        ({pendingCashierCount})
+                                      </span>
+                                    )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  if (item.id === 'pharmacy') {
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => setPharmacyMenuOpen((prev) => !prev)}
+                          className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                            isActive
+                              ? 'bg-slate-800 text-white font-semibold'
+                              : 'text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="flex items-center gap-3">
+                            <Icon className="w-4 h-4 shrink-0" />
+                            <span>{item.label}</span>
+                          </span>
+                          {pharmacyMenuOpen ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                          )}
+                        </button>
+                        {pharmacyMenuOpen && (
+                          <div className="ml-5 pl-3 border-l border-slate-800 space-y-0.5 py-1">
+                            {allowedPharmacySubItems.map((sub) => {
+                              const isSubActive =
+                                activeTab === 'pharmacy' &&
+                                pharmacySubTab === sub.id;
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveTab('pharmacy');
+                                    setPharmacySubTab(sub.id);
+                                    setMobileMenuOpen(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between px-3 py-2 text-xs rounded-md whitespace-nowrap ${
+                                    isSubActive
+                                      ? 'bg-teal-600 text-white font-semibold'
+                                      : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                                  }`}
+                                >
+                                  <span>{sub.label}</span>
+                                  {sub.id === 'caisse' &&
+                                    pendingPharmacyCashierCount > 0 && (
+                                      <span className="font-mono text-[11px] tabular-nums">
+                                        ({pendingPharmacyCashierCount})
+                                      </span>
+                                    )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        handleNavigate(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                        isActive
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="pt-4 mt-4 border-t border-slate-800 space-y-2">
+              <div className="text-xs">
+                <p className="text-[10px] uppercase tracking-wider font-semibold text-teal-400">
+                  {activeUser.roleLabel} · {activeUser.serviceLabel}
+                </p>
+                <p className="font-semibold text-white">{activeUser.fullName}</p>
+                <p className="text-slate-400 text-[11px] truncate">
+                  {authSession.user.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-medium text-slate-200 bg-slate-800 hover:bg-red-900/70 rounded-md"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Se déconnecter
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        {/* Top Bar Contract (SaaS Breadcrumb on Left + Contextual Queue & Active Profile Switcher on Right) */}
+        <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-6 sticky top-0 z-30 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-1.5 text-slate-600 hover:text-slate-900 rounded-md"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="text-xs text-slate-500 truncate">
+              <span className="font-medium text-slate-700">GCsanté</span>
+              <span className="mx-2">/</span>
+              {activeTab === 'billing_cashier' ? (
+                <>
+                  <span className="font-medium text-slate-700">
+                    Bureau d’entrée
+                  </span>
+                  <span className="mx-2">/</span>
+                  <span className="font-semibold text-slate-900">
+                    {currentBureauEntreeSub.label} —{' '}
+                    {currentBureauEntreeSub.breadcrumb}
+                  </span>
+                </>
+              ) : activeTab === 'pharmacy' ? (
+                <>
+                  <span className="font-medium text-slate-700">Pharmacie</span>
+                  <span className="mx-2">/</span>
+                  <span className="font-semibold text-slate-900">
+                    {currentPharmacySub.label} — {currentPharmacySub.breadcrumb}
+                  </span>
+                </>
+              ) : (
+                <span className="font-semibold text-slate-900">
+                  {currentNav.breadcrumb}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {activeUser.pole === 'bureau_entree' &&
+              activeUser.service === 'caisse' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('billing_cashier');
+                    setBureauEntreeSubTab('caisse');
+                    setBureauEntreeMenuOpen(true);
+                  }}
+                  className="hidden sm:inline-flex items-center px-3.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+                >
+                  Caisse Bureau d’entrée ({pendingCashierCount} en attente)
+                </button>
+              )}
+
+            {activeUser.pole === 'pharmacie' &&
+              activeUser.service === 'caisse' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('pharmacy');
+                    setPharmacySubTab('caisse');
+                    setPharmacyMenuOpen(true);
+                  }}
+                  className="hidden sm:inline-flex items-center px-3.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+                >
+                  Caisse Pharmacie ({pendingPharmacyCashierCount} en attente)
+                </button>
+              )}
+
+            <div className="hidden md:flex items-center gap-2 text-xs text-slate-700 px-3 py-1.5 border border-slate-200 bg-slate-50 rounded-lg whitespace-nowrap shrink-0">
+              <UserCheck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              <span className="font-semibold text-slate-900">
+                {activeUser.fullName}
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="font-medium text-teal-800">
+                {activeUser.roleLabel}
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="text-slate-600">
+                {activeUser.poleLabel} — {activeUser.serviceLabel}
+              </span>
+            </div>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => handleNavigate('users')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <UserCog className="w-3.5 h-3.5 shrink-0" />
+                <span>Utilisateurs</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Déconnexion</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Active Module Viewport */}
+        <main className="flex-1 p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
+          {activeTab === 'dashboard' && (
+            <DashboardModule
+              monthlyStats={monthlyStats}
+              admissions={admissions}
+              appointments={appointments}
+              invoices={invoices}
+              medications={medications}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {activeTab === 'patients' && allowedNavIds.includes('patients') && (
+            <PatientsModule
+              patients={patients}
+              onAddPatient={handleAddPatient}
+              onUpdatePatient={handleUpdatePatient}
+              onNavigateWithPatient={handleNavigateWithPatient}
+            />
+          )}
+
+          {activeTab === 'admissions' &&
+            allowedNavIds.includes('admissions') && (
+              <AdmissionsModule
+                admissions={admissions}
+                patients={patients}
+                documentHeaderConfig={documentHeaderConfig}
+                preselectedPatientId={preselectedPatientId}
+                onClearPreselectedPatient={() => setPreselectedPatientId(null)}
+                onAddAdmission={handleAddAdmission}
+                onUpdateAdmissionStatus={handleUpdateAdmissionStatus}
+              />
+            )}
+
+          {activeTab === 'appointments' &&
+            allowedNavIds.includes('appointments') && (
+              <AppointmentsModule
+                appointments={appointments}
+                patients={patients}
+                preselectedPatientId={preselectedPatientId}
+                onClearPreselectedPatient={() => setPreselectedPatientId(null)}
+                onAddAppointment={handleAddAppointment}
+                onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
+                onNavigateWithPatient={handleNavigateWithPatient}
+              />
+            )}
+
+          {activeTab === 'billing_cashier' &&
+            allowedNavIds.includes('billing_cashier') && (
+              <BillingCashierModule
+                activeSubTab={bureauEntreeSubTab}
+                activeUser={activeUser}
+                invoices={invoices}
+                receipts={receipts}
+                patients={patients}
+                documentHeaderConfig={documentHeaderConfig}
+                preselectedPatientId={preselectedPatientId}
+                onClearPreselectedPatient={() => setPreselectedPatientId(null)}
+                onCreateInvoice={handleCreateInvoice}
+                onProcessPayment={handleProcessPayment}
+              />
+            )}
+
+          {activeTab === 'pharmacy' && allowedNavIds.includes('pharmacy') && (
+            <PharmacyModule
+              activeSubTab={pharmacySubTab}
+              activeUser={activeUser}
+              isAdmin={isAdmin}
+              pharmacyBillingUsers={pharmacyBillingUsers}
+              onUpdateUserStorageLocations={handleUpdateUserStorageLocations}
+              onChangeSubTab={setPharmacySubTab}
+              documentHeaderConfig={documentHeaderConfig}
+              medications={medications}
+              medicationCatalog={medicationCatalog}
+              storageLocations={storageLocations}
+              pharmacySuppliers={pharmacySuppliers}
+              goodsReceipts={goodsReceipts}
+              stockTransfers={stockTransfers}
+              stockInventories={stockInventories}
+              monthlyStockClosings={monthlyStockClosings}
+              manualStockMovements={manualStockMovements}
+              pharmacyInvoices={pharmacyInvoices}
+              pharmacyReceipts={pharmacyReceipts}
+              dispensations={dispensations}
+              patients={patients}
+              onSaveDraftPharmacyInvoice={handleSaveDraftPharmacyInvoice}
+              onEmitPharmacyInvoice={handleEmitPharmacyInvoice}
+              onValidatePharmacyInvoice={handleValidatePharmacyInvoice}
+              onDeletePharmacyInvoice={handleDeletePharmacyInvoice}
+              onCancelPharmacyInvoice={handleCancelPharmacyInvoice}
+              onSettlePharmacyInvoice={handleSettlePharmacyInvoice}
+              onRestockMedication={handleRestockMedication}
+              onAddMedicationBatch={handleAddMedicationBatch}
+              onCreateCatalogMedication={handleCreateCatalogMedication}
+              onUpdateCatalogMedication={handleUpdateCatalogMedication}
+              onAddStorageLocation={handleAddStorageLocation}
+              onAddPharmacySupplier={handleAddPharmacySupplier}
+              onCreateGoodsReceipt={handleCreateGoodsReceipt}
+              onCreateStockTransfer={handleCreateStockTransfer}
+              onCreateStockInventory={handleCreateStockInventory}
+              onCloseMonthlyStock={handleCloseMonthlyStock}
+              onImportStockExcel={handleImportStockExcel}
+            />
+          )}
+
+          {activeTab === 'messaging' && allowedNavIds.includes('messaging') && (
+            <MessagingModule
+              threads={threads}
+              patients={patients}
+              onSendMessage={handleSendMessage}
+              onCreateThread={handleCreateThread}
+            />
+          )}
+
+          {activeTab === 'users' && isAdmin && (
+            <UsersManagementModule
+              authToken={authSession.token}
+              users={managedUsers}
+              loading={usersLoading}
+              storageLocations={storageLocations}
+              onUsersChanged={setManagedUsers}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsModule
+              headerConfig={documentHeaderConfig}
+              onUpdateHeaderConfig={setDocumentHeaderConfig}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
