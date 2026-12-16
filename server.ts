@@ -1,9 +1,13 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { NextFunction, Request, Response } from 'express';
-import { createServer as createViteServer } from 'vite';
+import express, {
+  type NextFunction,
+  type Request,
+  type Response,
+} from 'express';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,6 +78,77 @@ let claimedAdminCredential: StoredAdminCredential | null = null;
 // Server-side user registry created exclusively by the Administrator (passwords stored as scrypt hashes only)
 const managedUsers = new Map<string, ManagedUserRecord>();
 let userSequence = 1;
+
+// Optional JSON persistence (stores scrypt hashes & metadata only — never plaintext passwords)
+const DATA_DIR = path.resolve(
+  process.env.DATA_DIR?.trim() || path.join(__dirname, 'data')
+);
+const AUTH_STORE_FILE = path.join(DATA_DIR, 'auth-store.json');
+
+interface PersistedAuthStore {
+  claimedAdminCredential: StoredAdminCredential | null;
+  managedUsers: ManagedUserRecord[];
+  userSequence: number;
+}
+
+function loadAuthStore(): void {
+  try {
+    if (!fs.existsSync(AUTH_STORE_FILE)) return;
+    const raw = fs.readFileSync(AUTH_STORE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PersistedAuthStore>;
+    if (
+      parsed.claimedAdminCredential &&
+      typeof parsed.claimedAdminCredential.email === 'string' &&
+      typeof parsed.claimedAdminCredential.salt === 'string' &&
+      typeof parsed.claimedAdminCredential.hashHex === 'string'
+    ) {
+      claimedAdminCredential = parsed.claimedAdminCredential;
+    }
+    if (Array.isArray(parsed.managedUsers)) {
+      for (const u of parsed.managedUsers) {
+        if (
+          u &&
+          typeof u.id === 'string' &&
+          typeof u.email === 'string' &&
+          typeof u.salt === 'string' &&
+          typeof u.hashHex === 'string'
+        ) {
+          managedUsers.set(u.id, u);
+        }
+      }
+    }
+    if (
+      typeof parsed.userSequence === 'number' &&
+      Number.isInteger(parsed.userSequence) &&
+      parsed.userSequence > userSequence
+    ) {
+      userSequence = parsed.userSequence;
+    }
+  } catch (err) {
+    console.warn('Unable to load persisted auth store, using in-memory state:', err);
+  }
+}
+
+function persistAuthStore(): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    const payload: PersistedAuthStore = {
+      claimedAdminCredential,
+      managedUsers: Array.from(managedUsers.values()),
+      userSequence,
+    };
+    const tmpFile = `${AUTH_STORE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    fs.renameSync(tmpFile, AUTH_STORE_FILE);
+  } catch (err) {
+    console.warn('Unable to persist auth store to disk (continuing in-memory):', err);
+  }
+}
+
+loadAuthStore();
 
 // Active in-memory Bearer sessions (12-hour TTL)
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -321,6 +396,7 @@ function buildDefaultCounterLabel(
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
 
   // Basic security headers compatible with iframe preview
@@ -328,6 +404,11 @@ async function startServer() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
+  });
+
+  // Health check endpoint for Render / Railway / Fly.io / Cloud Run
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ status: 'ok', service: 'gcsante' });
   });
 
   // 1. Auth configuration status (non-sensitive metadata only)
@@ -385,6 +466,7 @@ async function startServer() {
       salt,
       hashHex,
     };
+    persistAuthStore();
 
     clearRateLimit(ip);
     const { token, user } = issueSessionToken({
@@ -651,6 +733,7 @@ async function startServer() {
     };
 
     managedUsers.set(record.id, record);
+    persistAuthStore();
     res.status(201).json({ user: toPublicManagedUser(record) });
   });
 
@@ -795,6 +878,7 @@ async function startServer() {
     };
 
     managedUsers.set(updated.id, updated);
+    persistAuthStore();
     if (passwordChanged || !updated.active) {
       revokeUserSessions(updated.id);
     } else {
@@ -812,11 +896,18 @@ async function startServer() {
       return;
     }
     managedUsers.delete(id);
+    persistAuthStore();
     revokeUserSessions(id);
     res.json({ ok: true });
   });
 
+  // Return clean JSON 404 for unknown API routes
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Route API introuvable.' });
+  });
+
   if (!IS_PRODUCTION) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
