@@ -128,6 +128,71 @@ function createSupabaseServerClient(): SupabaseClient | null {
   });
 }
 
+function detectInvalidSupabaseKeyHint(serviceKey: string): string | null {
+  if (serviceKey.startsWith('sb_publishable_')) {
+    return 'publishable_key';
+  }
+  const parts = serviceKey.split('.');
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(
+        Buffer.from(parts[1], 'base64url').toString('utf8')
+      ) as { role?: unknown };
+      if (payload.role === 'anon') {
+        return 'anon_jwt';
+      }
+    } catch {
+      // ignore non-JWT keys (such as sb_secret_...)
+    }
+  }
+  return null;
+}
+
+const SUPABASE_KEY_HINT = detectInvalidSupabaseKeyHint(
+  cleanEnvSecret(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanEnvSecret(process.env.SUPABASE_SECRET_KEY)
+);
+
+function formatSupabaseWriteError(
+  err: { code?: string; message?: string } | null | undefined,
+  fallback: string
+): string {
+  const code = err?.code || '';
+  const msg = (err?.message || '').toLowerCase();
+  if (
+    SUPABASE_KEY_HINT === 'publishable_key' ||
+    SUPABASE_KEY_HINT === 'anon_jwt' ||
+    code === '42501' ||
+    msg.includes('row-level security') ||
+    msg.includes('permission denied')
+  ) {
+    return 'Clé Supabase insuffisante : remplacez la clé publique (anon / sb_publishable_) par la clé serveur (service_role / sb_secret_) dans SUPABASE_SERVICE_ROLE_KEY, puis redéployez.';
+  }
+  if (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes('schema cache') ||
+    msg.includes('does not exist')
+  ) {
+    return 'Tables Supabase introuvables : exécutez le script supabase/schema.sql dans Supabase → SQL Editor → Run, puis réessayez.';
+  }
+  if (
+    msg.includes('invalid api key') ||
+    msg.includes('jwt') ||
+    msg.includes('unauthorized')
+  ) {
+    return 'Clé serveur Supabase invalide : vérifiez SUPABASE_SERVICE_ROLE_KEY dans les variables d’environnement, puis redéployez.';
+  }
+  if (
+    msg.includes('fetch failed') ||
+    msg.includes('enotfound') ||
+    msg.includes('invalid url')
+  ) {
+    return 'URL Supabase inaccessible : vérifiez SUPABASE_URL (format https://<projet>.supabase.co), puis redéployez.';
+  }
+  return fallback;
+}
+
 const supabase = createSupabaseServerClient();
 const ALLOWED_STATE_COLLECTIONS = new Set<string>([
   'patients',
@@ -324,8 +389,14 @@ async function ensureSupabaseHydrated(): Promise<void> {
 
 async function saveAdminCredentialToSupabase(
   cred: StoredAdminCredential
-): Promise<boolean> {
-  if (!supabase) return true;
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: true };
+  if (SUPABASE_KEY_HINT) {
+    return {
+      ok: false,
+      errorMessage: formatSupabaseWriteError(null, ''),
+    };
+  }
   const { error } = await supabase.from('gcsante_admin_credentials').upsert(
     {
       id: 'primary',
@@ -337,10 +408,20 @@ async function saveAdminCredentialToSupabase(
     { onConflict: 'id' }
   );
   if (error) {
-    console.error('Supabase save admin credential failed:', error.message);
-    return false;
+    console.error(
+      'Supabase save admin credential failed:',
+      error.code || 'unknown',
+      error.message
+    );
+    return {
+      ok: false,
+      errorMessage: formatSupabaseWriteError(
+        error,
+        'Impossible d’enregistrer le compte administrateur pour le moment.'
+      ),
+    };
   }
-  return true;
+  return { ok: true };
 }
 
 async function saveUserToSupabase(record: ManagedUserRecord): Promise<boolean> {
@@ -837,10 +918,12 @@ export async function createApiApp(): Promise<Express> {
       hashHex,
     };
     if (supabase) {
-      const saved = await saveAdminCredentialToSupabase(nextCred);
-      if (!saved) {
+      const saveResult = await saveAdminCredentialToSupabase(nextCred);
+      if (!saveResult.ok) {
         res.status(500).json({
-          error: 'Impossible d’enregistrer le compte administrateur pour le moment.',
+          error:
+            saveResult.errorMessage ||
+            'Impossible d’enregistrer le compte administrateur pour le moment.',
         });
         return;
       }
