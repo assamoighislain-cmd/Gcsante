@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BedDouble,
@@ -817,37 +817,280 @@ export default function App() {
       return INITIAL_DOCUMENT_HEADER_CONFIG;
     });
 
+  const remoteSyncEnabledRef = useRef<boolean>(false);
+  const isHydratingRemoteRef = useRef<boolean>(false);
+  const lastSyncedSnapshotRef = useRef<Record<string, string>>({});
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const buildCurrentStateMap = () => ({
+    patients,
+    admissions,
+    appointments,
+    invoices,
+    receipts,
+    storageLocations,
+    medicationCatalog,
+    pharmacySuppliers,
+    goodsReceipts,
+    stockTransfers,
+    stockInventories,
+    monthlyStockClosings,
+    manualStockMovements,
+    medications,
+    pharmacyInvoices,
+    pharmacyReceipts,
+    dispensations,
+    threads,
+    monthlyStats,
+    documentHeaderConfig,
+  });
+
+  // Load operational collections from Supabase when configured and authenticated
   useEffect(() => {
+    if (!authSession) {
+      remoteSyncEnabledRef.current = false;
+      isHydratingRemoteRef.current = false;
+      lastSyncedSnapshotRef.current = {};
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const token = authSession.token;
+    fetch('/api/data', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    })
+      .then(async (res) => {
+        if (res.status === 401) {
+          if (!cancelled) setAuthSession(null);
+          return null;
+        }
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (cancelled || !data || data.configured !== true) return;
+        const cols = (data.collections || {}) as Record<string, unknown>;
+        const keys = Object.keys(cols);
+
+        isHydratingRemoteRef.current = true;
+        if (keys.length > 0) {
+          if (Array.isArray(cols.patients)) {
+            setPatients(
+              (cols.patients as Patient[]).map((p) => ({
+                ...p,
+                barcode: getPatientBarcode(p),
+              }))
+            );
+          }
+          if (Array.isArray(cols.admissions)) {
+            setAdmissions(cols.admissions as Admission[]);
+          }
+          if (Array.isArray(cols.appointments)) {
+            setAppointments(cols.appointments as Appointment[]);
+          }
+          if (Array.isArray(cols.invoices)) {
+            setInvoices(cols.invoices as Invoice[]);
+          }
+          if (Array.isArray(cols.receipts)) {
+            setReceipts(cols.receipts as Receipt[]);
+          }
+          if (Array.isArray(cols.storageLocations)) {
+            setStorageLocations(cols.storageLocations as StorageLocation[]);
+          }
+          if (Array.isArray(cols.medicationCatalog)) {
+            setMedicationCatalog(
+              cols.medicationCatalog as MedicationCatalogItem[]
+            );
+          }
+          if (Array.isArray(cols.pharmacySuppliers)) {
+            setPharmacySuppliers(cols.pharmacySuppliers as PharmacySupplier[]);
+          }
+          if (Array.isArray(cols.goodsReceipts)) {
+            setGoodsReceipts(cols.goodsReceipts as GoodsReceipt[]);
+          }
+          if (Array.isArray(cols.stockTransfers)) {
+            setStockTransfers(cols.stockTransfers as StockTransfer[]);
+          }
+          if (Array.isArray(cols.stockInventories)) {
+            setStockInventories(cols.stockInventories as StockInventory[]);
+          }
+          if (Array.isArray(cols.monthlyStockClosings)) {
+            setMonthlyStockClosings(
+              cols.monthlyStockClosings as MonthlyStockClosing[]
+            );
+          }
+          if (Array.isArray(cols.manualStockMovements)) {
+            setManualStockMovements(
+              cols.manualStockMovements as ManualStockMovement[]
+            );
+          }
+          if (Array.isArray(cols.medications)) {
+            setMedications(cols.medications as MedicationBatch[]);
+          }
+          if (Array.isArray(cols.pharmacyInvoices)) {
+            setPharmacyInvoices(cols.pharmacyInvoices as PharmacyInvoice[]);
+          }
+          if (Array.isArray(cols.pharmacyReceipts)) {
+            setPharmacyReceipts(cols.pharmacyReceipts as PharmacyReceipt[]);
+          }
+          if (Array.isArray(cols.dispensations)) {
+            setDispensations(cols.dispensations as DispensationRecord[]);
+          }
+          if (Array.isArray(cols.threads)) {
+            setThreads(cols.threads as PractitionerThread[]);
+          }
+          if (Array.isArray(cols.monthlyStats)) {
+            setMonthlyStats(cols.monthlyStats as MonthlyActivityStat[]);
+          }
+          if (
+            cols.documentHeaderConfig &&
+            typeof cols.documentHeaderConfig === 'object'
+          ) {
+            setDocumentHeaderConfig(
+              cols.documentHeaderConfig as DocumentHeaderConfig
+            );
+          }
+
+          const snapshot: Record<string, string> = {};
+          for (const [k, v] of Object.entries(cols)) {
+            try {
+              snapshot[k] = JSON.stringify(v);
+            } catch {
+              // ignore non-serializable values
+            }
+          }
+          lastSyncedSnapshotRef.current = snapshot;
+        } else {
+          // Brand-new Supabase database: seed with current local collections once
+          const seed = buildCurrentStateMap();
+          void fetch('/api/data', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ collections: seed }),
+          })
+            .then((r) => {
+              if (r.ok && !cancelled) {
+                const snapshot: Record<string, string> = {};
+                for (const [k, v] of Object.entries(seed)) {
+                  try {
+                    snapshot[k] = JSON.stringify(v);
+                  } catch {
+                    // ignore
+                  }
+                }
+                lastSyncedSnapshotRef.current = snapshot;
+              }
+            })
+            .catch(() => {
+              // ignore transient errors; next change will retry
+            });
+        }
+
+        remoteSyncEnabledRef.current = true;
+        setTimeout(() => {
+          isHydratingRemoteRef.current = false;
+        }, 0);
+      })
+      .catch(() => {
+        // ignore transient network errors
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authSession?.token]);
+
+  useEffect(() => {
+    const stateMap = {
+      patients,
+      admissions,
+      appointments,
+      invoices,
+      receipts,
+      storageLocations,
+      medicationCatalog,
+      pharmacySuppliers,
+      goodsReceipts,
+      stockTransfers,
+      stockInventories,
+      monthlyStockClosings,
+      manualStockMovements,
+      medications,
+      pharmacyInvoices,
+      pharmacyReceipts,
+      dispensations,
+      threads,
+      monthlyStats,
+      documentHeaderConfig,
+    };
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          patients,
-          admissions,
-          appointments,
-          invoices,
-          receipts,
-          storageLocations,
-          medicationCatalog,
-          pharmacySuppliers,
-          goodsReceipts,
-          stockTransfers,
-          stockInventories,
-          monthlyStockClosings,
-          manualStockMovements,
-          medications,
-          pharmacyInvoices,
-          pharmacyReceipts,
-          dispensations,
-          threads,
-          monthlyStats,
-          documentHeaderConfig,
-        })
-      );
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateMap));
     } catch {
       // ignore storage quota errors
     }
+
+    if (
+      !authSession ||
+      !remoteSyncEnabledRef.current ||
+      isHydratingRemoteRef.current
+    ) {
+      return;
+    }
+
+    const changed: Record<string, unknown> = {};
+    const nextSnapshots: Record<string, string> = {};
+    for (const [key, value] of Object.entries(stateMap)) {
+      try {
+        const serialized = JSON.stringify(value);
+        if (lastSyncedSnapshotRef.current[key] !== serialized) {
+          changed[key] = value;
+          nextSnapshots[key] = serialized;
+        }
+      } catch {
+        // ignore non-serializable values
+      }
+    }
+
+    const changedKeys = Object.keys(changed);
+    if (changedKeys.length === 0) return;
+
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+    }
+    const token = authSession.token;
+    syncTimerRef.current = setTimeout(() => {
+      void fetch('/api/data', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ collections: changed }),
+      })
+        .then((res) => {
+          if (res.ok) {
+            lastSyncedSnapshotRef.current = {
+              ...lastSyncedSnapshotRef.current,
+              ...nextSnapshots,
+            };
+          }
+        })
+        .catch(() => {
+          // ignore transient errors
+        });
+    }, 1000);
   }, [
+    authSession,
     patients,
     admissions,
     appointments,

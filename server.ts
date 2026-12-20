@@ -8,6 +8,7 @@ import express, {
   type Request,
   type Response,
 } from 'express';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -91,6 +92,58 @@ interface PersistedAuthStore {
   userSequence: number;
 }
 
+// Supabase server-side client (reads strictly from server process.env; never hardcoded or exposed to client)
+function createSupabaseServerClient(): SupabaseClient | null {
+  const url = process.env.SUPABASE_URL?.trim();
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!url || !serviceKey) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      console.warn('Invalid SUPABASE_URL protocol; falling back to local store.');
+      return null;
+    }
+  } catch {
+    console.warn('Invalid SUPABASE_URL format; falling back to local store.');
+    return null;
+  }
+  return createClient(url, serviceKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+}
+
+const supabase = createSupabaseServerClient();
+const ALLOWED_STATE_COLLECTIONS = new Set<string>([
+  'patients',
+  'admissions',
+  'appointments',
+  'invoices',
+  'receipts',
+  'storageLocations',
+  'medicationCatalog',
+  'pharmacySuppliers',
+  'goodsReceipts',
+  'stockTransfers',
+  'stockInventories',
+  'monthlyStockClosings',
+  'manualStockMovements',
+  'medications',
+  'pharmacyInvoices',
+  'pharmacyReceipts',
+  'dispensations',
+  'threads',
+  'monthlyStats',
+  'documentHeaderConfig',
+]);
+
+function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
 function loadAuthStore(): void {
   try {
     if (!fs.existsSync(AUTH_STORE_FILE)) return;
@@ -130,6 +183,7 @@ function loadAuthStore(): void {
 }
 
 function persistAuthStore(): void {
+  if (supabase) return;
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     const payload: PersistedAuthStore = {
@@ -148,9 +202,131 @@ function persistAuthStore(): void {
   }
 }
 
-loadAuthStore();
+async function hydrateFromSupabase(): Promise<void> {
+  if (!supabase) return;
+  try {
+    const [adminRes, usersRes] = await Promise.all([
+      supabase
+        .from('gcsante_admin_credentials')
+        .select('email, salt, hash_hex')
+        .eq('id', 'primary')
+        .maybeSingle(),
+      supabase
+        .from('gcsante_users')
+        .select(
+          'id, full_name, email, salt, hash_hex, user_role, pole, service, counter_label, allowed_storage_location_ids, active, created_at'
+        ),
+    ]);
 
-// Active in-memory Bearer sessions (12-hour TTL)
+    if (adminRes.error) {
+      console.warn('Supabase admin credential read warning:', adminRes.error.message);
+    } else if (adminRes.data) {
+      claimedAdminCredential = {
+        email: adminRes.data.email,
+        salt: adminRes.data.salt,
+        hashHex: adminRes.data.hash_hex,
+      };
+    }
+
+    if (usersRes.error) {
+      console.warn('Supabase users read warning:', usersRes.error.message);
+    } else if (Array.isArray(usersRes.data)) {
+      managedUsers.clear();
+      let maxSeq = 0;
+      for (const row of usersRes.data) {
+        const record: ManagedUserRecord = {
+          id: row.id,
+          fullName: row.full_name,
+          email: row.email,
+          salt: row.salt,
+          hashHex: row.hash_hex,
+          userRole: row.user_role,
+          pole: row.pole,
+          service: row.service,
+          counterLabel: row.counter_label,
+          allowedStorageLocationIds: Array.isArray(row.allowed_storage_location_ids)
+            ? row.allowed_storage_location_ids
+            : [],
+          active: Boolean(row.active),
+          createdAt: row.created_at,
+        };
+        managedUsers.set(record.id, record);
+        const match = /^USR-(\d+)$/.exec(record.id);
+        if (match) {
+          const seq = Number.parseInt(match[1], 10);
+          if (seq > maxSeq) maxSeq = seq;
+        }
+      }
+      userSequence = Math.max(userSequence, maxSeq + 1);
+    }
+  } catch (err) {
+    console.warn('Unable to hydrate auth store from Supabase:', err);
+  }
+}
+
+async function saveAdminCredentialToSupabase(
+  cred: StoredAdminCredential
+): Promise<boolean> {
+  if (!supabase) return true;
+  const { error } = await supabase.from('gcsante_admin_credentials').upsert(
+    {
+      id: 'primary',
+      email: cred.email,
+      salt: cred.salt,
+      hash_hex: cred.hashHex,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'id' }
+  );
+  if (error) {
+    console.error('Supabase save admin credential failed:', error.message);
+    return false;
+  }
+  return true;
+}
+
+async function saveUserToSupabase(record: ManagedUserRecord): Promise<boolean> {
+  if (!supabase) return true;
+  const { error } = await supabase.from('gcsante_users').upsert(
+    {
+      id: record.id,
+      full_name: record.fullName,
+      email: record.email,
+      salt: record.salt,
+      hash_hex: record.hashHex,
+      user_role: record.userRole,
+      pole: record.pole,
+      service: record.service,
+      counter_label: record.counterLabel,
+      allowed_storage_location_ids: record.allowedStorageLocationIds,
+      active: record.active,
+      created_at: record.createdAt,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'id' }
+  );
+  if (error) {
+    console.error('Supabase save user failed:', error.message);
+    return false;
+  }
+  return true;
+}
+
+async function deleteUserFromSupabase(userId: string): Promise<boolean> {
+  if (!supabase) return true;
+  const { error } = await supabase.from('gcsante_users').delete().eq('id', userId);
+  if (error) {
+    console.error('Supabase delete user failed:', error.message);
+    return false;
+  }
+  return true;
+}
+
+if (!supabase) {
+  loadAuthStore();
+}
+
+// Active in-memory Bearer sessions (12-hour TTL; also mirrored as SHA-256 hashes in Supabase when configured)
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const activeSessions = new Map<string, SessionRecord>();
 
@@ -300,10 +476,29 @@ function issueSessionToken(user: SessionUser): {
   user: SessionUser;
 } {
   const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = Date.now() + SESSION_TTL_MS;
   activeSessions.set(token, {
     user,
-    expiresAt: Date.now() + SESSION_TTL_MS,
+    expiresAt,
   });
+  if (supabase) {
+    void supabase
+      .from('gcsante_sessions')
+      .upsert(
+        {
+          token_hash: hashSessionToken(token),
+          user_id: user.id,
+          user_json: user,
+          expires_at: expiresAt,
+        },
+        { onConflict: 'token_hash' }
+      )
+      .then(({ error }) => {
+        if (error) {
+          console.warn('Supabase session write warning:', error.message);
+        }
+      });
+  }
   return { token, user };
 }
 
@@ -313,30 +508,72 @@ function revokeUserSessions(userId: string): void {
       activeSessions.delete(token);
     }
   }
+  if (supabase) {
+    void supabase
+      .from('gcsante_sessions')
+      .delete()
+      .eq('user_id', userId)
+      .then(({ error }) => {
+        if (error) {
+          console.warn('Supabase session revoke warning:', error.message);
+        }
+      });
+  }
 }
 
 function syncUserSessions(record: ManagedUserRecord): void {
+  const nextUser: SessionUser = {
+    id: record.id,
+    email: record.email,
+    fullName: record.fullName,
+    role: 'user',
+    userRole: record.userRole,
+    pole: record.pole,
+    service: record.service,
+    counterLabel: record.counterLabel,
+    allowedStorageLocationIds:
+      record.userRole === 'pharmacie'
+        ? record.allowedStorageLocationIds
+        : undefined,
+  };
   for (const [token, session] of activeSessions.entries()) {
     if (session.user.id === record.id) {
       if (!record.active) {
         activeSessions.delete(token);
       } else {
-        session.user = {
-          id: record.id,
-          email: record.email,
-          fullName: record.fullName,
-          role: 'user',
-          userRole: record.userRole,
-          pole: record.pole,
-          service: record.service,
-          counterLabel: record.counterLabel,
-          allowedStorageLocationIds:
-            record.userRole === 'pharmacie'
-              ? record.allowedStorageLocationIds
-              : undefined,
-        };
+        session.user = nextUser;
       }
     }
+  }
+  if (supabase) {
+    if (!record.active) {
+      revokeUserSessions(record.id);
+    } else {
+      void supabase
+        .from('gcsante_sessions')
+        .update({ user_json: nextUser })
+        .eq('user_id', record.id)
+        .then(({ error }) => {
+          if (error) {
+            console.warn('Supabase session sync warning:', error.message);
+          }
+        });
+    }
+  }
+}
+
+function deleteSessionToken(token: string): void {
+  activeSessions.delete(token);
+  if (supabase) {
+    void supabase
+      .from('gcsante_sessions')
+      .delete()
+      .eq('token_hash', hashSessionToken(token))
+      .then(({ error }) => {
+        if (error) {
+          console.warn('Supabase session delete warning:', error.message);
+        }
+      });
   }
 }
 
@@ -347,32 +584,86 @@ function extractBearerToken(req: Request): string | null {
   return token.length > 0 ? token : null;
 }
 
-function getValidSession(token: string | null): SessionRecord | null {
+async function getValidSessionAsync(
+  token: string | null
+): Promise<SessionRecord | null> {
   if (!token) return null;
-  const session = activeSessions.get(token);
-  if (!session) return null;
-  if (Date.now() > session.expiresAt) {
-    activeSessions.delete(token);
+  const cached = activeSessions.get(token);
+  if (cached) {
+    if (Date.now() > cached.expiresAt) {
+      deleteSessionToken(token);
+      return null;
+    }
+    return cached;
+  }
+  if (!supabase) return null;
+
+  try {
+    const tokenHash = hashSessionToken(token);
+    const { data, error } = await supabase
+      .from('gcsante_sessions')
+      .select('user_json, expires_at')
+      .eq('token_hash', tokenHash)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    const expiresAt = Number(data.expires_at);
+    if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
+      deleteSessionToken(token);
+      return null;
+    }
+    const record: SessionRecord = {
+      user: data.user_json as SessionUser,
+      expiresAt,
+    };
+    activeSessions.set(token, record);
+    return record;
+  } catch {
     return null;
   }
-  return session;
 }
 
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+interface AuthenticatedRequest extends Request {
+  authSession?: SessionRecord;
+}
+
+function requireAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
   const token = extractBearerToken(req);
-  const session = getValidSession(token);
-  if (!session) {
-    res.status(401).json({ error: 'Authentification requise.' });
-    return;
-  }
-  if (session.user.role !== 'admin') {
-    res.status(403).json({
-      error:
-        'Accès refusé. Seul l’administrateur peut gérer les comptes utilisateurs.',
-    });
-    return;
-  }
-  next();
+  void getValidSessionAsync(token).then((session) => {
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.' });
+      return;
+    }
+    req.authSession = session;
+    next();
+  });
+}
+
+function requireAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  const token = extractBearerToken(req);
+  void getValidSessionAsync(token).then((session) => {
+    if (!session) {
+      res.status(401).json({ error: 'Authentification requise.' });
+      return;
+    }
+    if (session.user.role !== 'admin') {
+      res.status(403).json({
+        error:
+          'Accès refusé. Seul l’administrateur peut gérer les comptes utilisateurs.',
+      });
+      return;
+    }
+    req.authSession = session;
+    next();
+  });
 }
 
 function buildDefaultCounterLabel(
@@ -394,9 +685,15 @@ function buildDefaultCounterLabel(
 }
 
 async function startServer() {
+  if (supabase) {
+    await hydrateFromSupabase();
+  }
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  // Allow larger payloads strictly on the authenticated state sync route
+  app.use('/api/data', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '16kb' }));
 
   // Basic security headers compatible with iframe preview
@@ -423,7 +720,7 @@ async function startServer() {
   });
 
   // 2. One-time first-run admin setup (locked once claimed or when ADMIN_PASSWORD is set)
-  app.post('/api/auth/bootstrap', (req: Request, res: Response) => {
+  app.post('/api/auth/bootstrap', async (req: Request, res: Response) => {
     const ip = getClientIp(req);
     if (!checkRateLimit(ip)) {
       res.status(429).json({
@@ -461,11 +758,21 @@ async function startServer() {
 
     const salt = crypto.randomBytes(16).toString('hex');
     const hashHex = hashPasswordScrypt(password, salt).toString('hex');
-    claimedAdminCredential = {
+    const nextCred: StoredAdminCredential = {
       email: normalizedEmail,
       salt,
       hashHex,
     };
+    if (supabase) {
+      const saved = await saveAdminCredentialToSupabase(nextCred);
+      if (!saved) {
+        res.status(500).json({
+          error: 'Impossible d’enregistrer le compte administrateur pour le moment.',
+        });
+        return;
+      }
+    }
+    claimedAdminCredential = nextCred;
     persistAuthStore();
 
     clearRateLimit(ip);
@@ -592,9 +899,9 @@ async function startServer() {
   });
 
   // 4. Verify active Bearer session
-  app.get('/api/auth/me', (req: Request, res: Response) => {
+  app.get('/api/auth/me', async (req: Request, res: Response) => {
     const token = extractBearerToken(req);
-    const session = getValidSession(token);
+    const session = await getValidSessionAsync(token);
     if (!session) {
       res.status(401).json({ error: 'Session expirée ou non authentifiée.' });
       return;
@@ -606,10 +913,108 @@ async function startServer() {
   app.post('/api/auth/logout', (req: Request, res: Response) => {
     const token = extractBearerToken(req);
     if (token) {
-      activeSessions.delete(token);
+      deleteSessionToken(token);
     }
     res.json({ ok: true });
   });
+
+  // ==========================================================================
+  // SUPABASE OPERATIONAL DATA SYNC ROUTES (/api/data)
+  // ==========================================================================
+  app.get('/api/data', requireAuth, async (_req: Request, res: Response) => {
+    if (!supabase) {
+      res.json({ configured: false, collections: {} });
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('gcsante_state_collections')
+        .select('collection_key, payload');
+      if (error) {
+        console.error('Supabase state load failed:', error.message);
+        res.status(500).json({
+          error: 'Impossible de charger les données enregistrées.',
+        });
+        return;
+      }
+      const collections: Record<string, unknown> = {};
+      for (const row of data || []) {
+        if (
+          typeof row.collection_key === 'string' &&
+          ALLOWED_STATE_COLLECTIONS.has(row.collection_key)
+        ) {
+          collections[row.collection_key] = row.payload;
+        }
+      }
+      res.json({ configured: true, collections });
+    } catch (err) {
+      console.error('Unexpected state load error:', err);
+      res.status(500).json({
+        error: 'Impossible de charger les données enregistrées.',
+      });
+    }
+  });
+
+  app.put(
+    '/api/data',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (!supabase) {
+        res.json({ configured: false, savedKeys: [] });
+        return;
+      }
+      const incoming = req.body?.collections;
+      if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+        res.status(400).json({ error: 'Format de données invalide.' });
+        return;
+      }
+      const updatedBy = req.authSession?.user.email || 'unknown';
+      const nowIso = new Date().toISOString();
+      const rows: Array<{
+        collection_key: string;
+        payload: unknown;
+        updated_by: string;
+        updated_at: string;
+      }> = [];
+      for (const [key, value] of Object.entries(
+        incoming as Record<string, unknown>
+      )) {
+        if (!ALLOWED_STATE_COLLECTIONS.has(key)) continue;
+        if (value === undefined) continue;
+        rows.push({
+          collection_key: key,
+          payload: value,
+          updated_by: updatedBy,
+          updated_at: nowIso,
+        });
+      }
+      if (rows.length === 0) {
+        res.json({ configured: true, savedKeys: [] });
+        return;
+      }
+      try {
+        const { error } = await supabase
+          .from('gcsante_state_collections')
+          .upsert(rows, { onConflict: 'collection_key' });
+        if (error) {
+          console.error('Supabase state save failed:', error.message);
+          res.status(500).json({
+            error: 'Impossible de sauvegarder les données.',
+          });
+          return;
+        }
+        res.json({
+          configured: true,
+          savedKeys: rows.map((r) => r.collection_key),
+        });
+      } catch (err) {
+        console.error('Unexpected state save error:', err);
+        res.status(500).json({
+          error: 'Impossible de sauvegarder les données.',
+        });
+      }
+    }
+  );
 
   // ==========================================================================
   // ADMIN-ONLY USER ACCOUNT MANAGEMENT ROUTES (/api/users)
@@ -624,7 +1029,7 @@ async function startServer() {
   });
 
   // Create a new user account and assign it a role & service (Admin only)
-  app.post('/api/users', requireAdmin, (req: Request, res: Response) => {
+  app.post('/api/users', requireAdmin, async (req: Request, res: Response) => {
     const {
       fullName,
       email,
@@ -732,13 +1137,22 @@ async function startServer() {
       createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
     };
 
+    if (supabase) {
+      const saved = await saveUserToSupabase(record);
+      if (!saved) {
+        res.status(500).json({
+          error: 'Impossible d’enregistrer le compte utilisateur.',
+        });
+        return;
+      }
+    }
     managedUsers.set(record.id, record);
     persistAuthStore();
     res.status(201).json({ user: toPublicManagedUser(record) });
   });
 
   // Update a user's role, service assignment, storage locations, status, or password (Admin only)
-  app.patch('/api/users/:id', requireAdmin, (req: Request, res: Response) => {
+  app.patch('/api/users/:id', requireAdmin, async (req: Request, res: Response) => {
     const id = req.params.id;
     const existing = managedUsers.get(id);
     if (!existing) {
@@ -877,6 +1291,15 @@ async function startServer() {
       hashHex: nextHashHex,
     };
 
+    if (supabase) {
+      const saved = await saveUserToSupabase(updated);
+      if (!saved) {
+        res.status(500).json({
+          error: 'Impossible de mettre à jour le compte utilisateur.',
+        });
+        return;
+      }
+    }
     managedUsers.set(updated.id, updated);
     persistAuthStore();
     if (passwordChanged || !updated.active) {
@@ -889,11 +1312,20 @@ async function startServer() {
   });
 
   // Delete a user account (Admin only)
-  app.delete('/api/users/:id', requireAdmin, (req: Request, res: Response) => {
+  app.delete('/api/users/:id', requireAdmin, async (req: Request, res: Response) => {
     const id = req.params.id;
     if (!managedUsers.has(id)) {
       res.status(404).json({ error: 'Compte utilisateur introuvable.' });
       return;
+    }
+    if (supabase) {
+      const deleted = await deleteUserFromSupabase(id);
+      if (!deleted) {
+        res.status(500).json({
+          error: 'Impossible de supprimer le compte utilisateur.',
+        });
+        return;
+      }
     }
     managedUsers.delete(id);
     persistAuthStore();
