@@ -92,10 +92,24 @@ interface PersistedAuthStore {
   userSequence: number;
 }
 
+function cleanEnvSecret(raw: string | undefined): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 // Supabase server-side client (reads strictly from server process.env; never hardcoded or exposed to client)
 function createSupabaseServerClient(): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL?.trim();
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const url = cleanEnvSecret(process.env.SUPABASE_URL);
+  const serviceKey =
+    cleanEnvSecret(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanEnvSecret(process.env.SUPABASE_SECRET_KEY);
   if (!url || !serviceKey) return null;
   try {
     const parsed = new URL(url);
@@ -202,66 +216,112 @@ function persistAuthStore(): void {
   }
 }
 
-async function hydrateFromSupabase(): Promise<void> {
+let supabaseHydrated = false;
+let lastSupabaseHydrateAttemptAt = 0;
+let inflightSupabaseHydrate: Promise<void> | null = null;
+const SUPABASE_REHYDRATE_COOLDOWN_MS = 15_000;
+
+async function hydrateFromSupabase(force = false): Promise<void> {
   if (!supabase) return;
-  try {
-    const [adminRes, usersRes] = await Promise.all([
-      supabase
-        .from('gcsante_admin_credentials')
-        .select('email, salt, hash_hex')
-        .eq('id', 'primary')
-        .maybeSingle(),
-      supabase
-        .from('gcsante_users')
-        .select(
-          'id, full_name, email, salt, hash_hex, user_role, pole, service, counter_label, allowed_storage_location_ids, active, created_at'
-        ),
-    ]);
-
-    if (adminRes.error) {
-      console.warn('Supabase admin credential read warning:', adminRes.error.message);
-    } else if (adminRes.data) {
-      claimedAdminCredential = {
-        email: adminRes.data.email,
-        salt: adminRes.data.salt,
-        hashHex: adminRes.data.hash_hex,
-      };
-    }
-
-    if (usersRes.error) {
-      console.warn('Supabase users read warning:', usersRes.error.message);
-    } else if (Array.isArray(usersRes.data)) {
-      managedUsers.clear();
-      let maxSeq = 0;
-      for (const row of usersRes.data) {
-        const record: ManagedUserRecord = {
-          id: row.id,
-          fullName: row.full_name,
-          email: row.email,
-          salt: row.salt,
-          hashHex: row.hash_hex,
-          userRole: row.user_role,
-          pole: row.pole,
-          service: row.service,
-          counterLabel: row.counter_label,
-          allowedStorageLocationIds: Array.isArray(row.allowed_storage_location_ids)
-            ? row.allowed_storage_location_ids
-            : [],
-          active: Boolean(row.active),
-          createdAt: row.created_at,
-        };
-        managedUsers.set(record.id, record);
-        const match = /^USR-(\d+)$/.exec(record.id);
-        if (match) {
-          const seq = Number.parseInt(match[1], 10);
-          if (seq > maxSeq) maxSeq = seq;
-        }
-      }
-      userSequence = Math.max(userSequence, maxSeq + 1);
-    }
-  } catch (err) {
-    console.warn('Unable to hydrate auth store from Supabase:', err);
+  const now = Date.now();
+  if (
+    !force &&
+    supabaseHydrated &&
+    now - lastSupabaseHydrateAttemptAt < SUPABASE_REHYDRATE_COOLDOWN_MS
+  ) {
+    return;
   }
+  if (
+    !force &&
+    !supabaseHydrated &&
+    lastSupabaseHydrateAttemptAt > 0 &&
+    now - lastSupabaseHydrateAttemptAt < SUPABASE_REHYDRATE_COOLDOWN_MS
+  ) {
+    return;
+  }
+  if (inflightSupabaseHydrate) {
+    await inflightSupabaseHydrate;
+    return;
+  }
+
+  lastSupabaseHydrateAttemptAt = now;
+  inflightSupabaseHydrate = (async () => {
+    try {
+      const [adminRes, usersRes] = await Promise.all([
+        supabase
+          .from('gcsante_admin_credentials')
+          .select('email, salt, hash_hex')
+          .eq('id', 'primary')
+          .maybeSingle(),
+        supabase
+          .from('gcsante_users')
+          .select(
+            'id, full_name, email, salt, hash_hex, user_role, pole, service, counter_label, allowed_storage_location_ids, active, created_at'
+          ),
+      ]);
+
+      let adminOk = true;
+      let usersOk = true;
+
+      if (adminRes.error) {
+        adminOk = false;
+        console.warn('Supabase admin credential read warning:', adminRes.error.message);
+      } else if (adminRes.data) {
+        claimedAdminCredential = {
+          email: adminRes.data.email,
+          salt: adminRes.data.salt,
+          hashHex: adminRes.data.hash_hex,
+        };
+      }
+
+      if (usersRes.error) {
+        usersOk = false;
+        console.warn('Supabase users read warning:', usersRes.error.message);
+      } else if (Array.isArray(usersRes.data)) {
+        managedUsers.clear();
+        let maxSeq = 0;
+        for (const row of usersRes.data) {
+          const record: ManagedUserRecord = {
+            id: row.id,
+            fullName: row.full_name,
+            email: row.email,
+            salt: row.salt,
+            hashHex: row.hash_hex,
+            userRole: row.user_role,
+            pole: row.pole,
+            service: row.service,
+            counterLabel: row.counter_label,
+            allowedStorageLocationIds: Array.isArray(row.allowed_storage_location_ids)
+              ? row.allowed_storage_location_ids
+              : [],
+            active: Boolean(row.active),
+            createdAt: row.created_at,
+          };
+          managedUsers.set(record.id, record);
+          const match = /^USR-(\d+)$/.exec(record.id);
+          if (match) {
+            const seq = Number.parseInt(match[1], 10);
+            if (seq > maxSeq) maxSeq = seq;
+          }
+        }
+        userSequence = Math.max(userSequence, maxSeq + 1);
+      }
+
+      supabaseHydrated = adminOk && usersOk;
+    } catch (err) {
+      supabaseHydrated = false;
+      console.warn('Unable to hydrate auth store from Supabase:', err);
+    } finally {
+      inflightSupabaseHydrate = null;
+    }
+  })();
+
+  await inflightSupabaseHydrate;
+}
+
+async function ensureSupabaseHydrated(): Promise<void> {
+  if (!supabase || supabaseHydrated) return;
+  await hydrateFromSupabase(false);
 }
 
 async function saveAdminCredentialToSupabase(
@@ -703,13 +763,27 @@ async function startServer() {
     next();
   });
 
+  // Return clean JSON error on malformed JSON request bodies
+  app.use((err: Error & { status?: number; type?: string }, _req: Request, res: Response, next: NextFunction) => {
+    if (err && (err.type === 'entity.parse.failed' || err.status === 400)) {
+      res.status(400).json({ error: 'Requête JSON invalide.' });
+      return;
+    }
+    if (err && err.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Charge utile trop volumineuse.' });
+      return;
+    }
+    next(err);
+  });
+
   // Health check endpoint for Render / Railway / Fly.io / Cloud Run
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok', service: 'gcsante' });
   });
 
   // 1. Auth configuration status (non-sensitive metadata only)
-  app.get('/api/auth/status', (_req: Request, res: Response) => {
+  app.get('/api/auth/status', async (_req: Request, res: Response) => {
+    await ensureSupabaseHydrated();
     const hasEnvPassword = getEnvAdminPassword() !== null;
     const isClaimed = claimedAdminCredential !== null;
     res.json({
@@ -721,6 +795,7 @@ async function startServer() {
 
   // 2. One-time first-run admin setup (locked once claimed or when ADMIN_PASSWORD is set)
   app.post('/api/auth/bootstrap', async (req: Request, res: Response) => {
+    await ensureSupabaseHydrated();
     const ip = getClientIp(req);
     if (!checkRateLimit(ip)) {
       res.status(429).json({
@@ -790,7 +865,8 @@ async function startServer() {
   });
 
   // 3. Server-verified login for both Administrator and Admin-created user accounts
-  app.post('/api/auth/login', (req: Request, res: Response) => {
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
+    await ensureSupabaseHydrated();
     const ip = getClientIp(req);
     if (!checkRateLimit(ip)) {
       res.status(429).json({
@@ -855,12 +931,21 @@ async function startServer() {
       return;
     }
 
-    // B) Check Admin-created user accounts
+    // B) Check Admin-created user accounts (re-sync once from Supabase if not cached)
     let matchedUser: ManagedUserRecord | null = null;
     for (const candidate of managedUsers.values()) {
       if (constantTimeStringMatch(normalizedEmail, candidate.email)) {
         matchedUser = candidate;
         break;
+      }
+    }
+    if (!matchedUser && supabase) {
+      await hydrateFromSupabase(true);
+      for (const candidate of managedUsers.values()) {
+        if (constantTimeStringMatch(normalizedEmail, candidate.email)) {
+          matchedUser = candidate;
+          break;
+        }
       }
     }
 
