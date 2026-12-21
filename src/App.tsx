@@ -2963,8 +2963,10 @@ export default function App() {
           {activeTab === 'patients' && allowedNavIds.includes('patients') && (
             <PatientsModule
               patients={patients}
+              admissions={admissions}
               insuranceProviders={insuranceProviders}
               practitioners={practitioners}
+              documentHeaderConfig={documentHeaderConfig}
               activeUserName={activeUser.fullName}
               onAddPatient={handleAddPatient}
               onUpdatePatient={handleUpdatePatient}

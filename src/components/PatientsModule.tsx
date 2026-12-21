@@ -10,6 +10,7 @@ import {
   HeartPulse,
   History,
   Plus,
+  Printer,
   Receipt,
   Search,
   ShieldCheck,
@@ -18,6 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  Admission,
+  DocumentHeaderConfig,
   InsuranceChangeRecord,
   InsuranceProvider,
   NavigationTab,
@@ -26,11 +29,15 @@ import {
   VitalSigns,
 } from '../types/gcsante';
 import { generatePatientBarcode } from '../data/initialData';
+import { PrintableDocumentHeader } from './PrintableDocumentHeader';
+import { printDocumentWithLayout } from '../utils/documentLayoutEngine';
 
 interface PatientsModuleProps {
   patients: Patient[];
+  admissions?: Admission[];
   insuranceProviders: InsuranceProvider[];
   practitioners: Practitioner[];
+  documentHeaderConfig: DocumentHeaderConfig;
   activeUserName: string;
   onAddPatient: (patient: Patient) => void;
   onUpdatePatient: (patient: Patient) => void;
@@ -74,8 +81,10 @@ function computeBmi(weightKg: number, heightCm?: number): string | null {
 
 export const PatientsModule: React.FC<PatientsModuleProps> = ({
   patients,
+  admissions = [],
   insuranceProviders,
   practitioners,
+  documentHeaderConfig,
   activeUserName,
   onAddPatient,
   onUpdatePatient,
@@ -149,6 +158,16 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
 
   // Insurance history toggle
   const [showInsuranceHistory, setShowInsuranceHistory] = useState(false);
+
+  // Print preview modal state
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [printSections, setPrintSections] = useState({
+    insurance: true,
+    vitalsLatest: true,
+    vitalsHistory: true,
+    admissions: true,
+    notes: true,
+  });
 
   // Active practitioners for clinical note authoring
   const activePractitioners = useMemo(
@@ -598,6 +617,11 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
       ? selectedPatient.vitalsHistory
       : [selectedPatient.vitals]
     : [];
+  const selectedPatientAdmissions = useMemo(() => {
+    if (!selectedPatient) return [];
+    return admissions.filter((a) => a.patientId === selectedPatient.id);
+  }, [admissions, selectedPatient]);
+  const printGeneratedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
 
   return (
     <div className="space-y-6">
@@ -781,6 +805,14 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPrintModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-teal-700" />
+                    Imprimer le dossier
+                  </button>
                   <button
                     onClick={() =>
                       onNavigateWithPatient('admissions', selectedPatient.id)
@@ -2048,6 +2080,533 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
               >
                 Fermer
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Patient Medical Record Preview Modal */}
+      {showPrintModal && selectedPatient && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 overflow-y-auto p-4 sm:p-6 print:static print:inset-auto print:overflow-visible print:bg-transparent print:p-0 print:block">
+          <div className="max-w-4xl mx-auto space-y-4 print:max-w-none print:space-y-0">
+            {/* Non-printable Controls Toolbar */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3 shadow-lg print:hidden sticky top-0 z-10">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Aperçu avant impression — Dossier Patient
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {selectedPatient.fullName} ({selectedPatient.id}) · Mise en
+                    page officielle configurée dans Paramètres
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => printDocumentWithLayout(documentHeaderConfig)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Imprimer le dossier
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPrintModal(false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Fermer
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-200 text-xs text-slate-700">
+                <span className="font-semibold text-slate-500">
+                  Sections incluses :
+                </span>
+                {(
+                  [
+                    ['insurance', 'Assurance'],
+                    ['vitalsLatest', 'Dernières constantes'],
+                    ['vitalsHistory', 'Historique constantes'],
+                    ['admissions', 'Admissions'],
+                    ['notes', 'Observations cliniques'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label
+                    key={key}
+                    className="inline-flex items-center gap-1.5 cursor-pointer select-none"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={printSections[key]}
+                      onChange={(e) =>
+                        setPrintSections((prev) => ({
+                          ...prev,
+                          [key]: e.target.checked,
+                        }))
+                      }
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Official Printable Dossier (#printable-document) */}
+            <div
+              id="printable-document"
+              className="bg-white border border-slate-300 rounded-xl p-6 sm:p-8 space-y-6 text-slate-900 shadow-lg print:shadow-none"
+            >
+              <PrintableDocumentHeader
+                config={documentHeaderConfig}
+                serviceSubtitle="Dossier Médical Patient — Service Bureau d’entrée & Soins"
+                documentTitle={`DOSSIER PATIENT N° ${selectedPatient.id}`}
+                documentDateLabel={`Édité le : ${printGeneratedAt}`}
+                documentExtraLine={
+                  <span>
+                    Statut : <strong>{selectedPatient.status}</strong> · Dernière
+                    visite : <strong>{selectedPatient.lastVisit}</strong>
+                  </span>
+                }
+              />
+
+              {/* Section 1: Patient Identity & Contacts */}
+              <div className="border border-slate-300 rounded-lg overflow-hidden print-avoid-break">
+                <div className="px-4 py-2 bg-slate-100 border-b border-slate-300 flex items-center justify-between text-xs">
+                  <span className="font-bold uppercase tracking-wider text-slate-800">
+                    Identification & Coordonnées du Patient
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-600">
+                    {selectedPatient.barcode || selectedPatient.id}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 text-xs">
+                  <div className="col-span-2">
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                      Nom & Prénoms
+                    </span>
+                    <span className="text-sm font-bold text-slate-900">
+                      {selectedPatient.fullName}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                      Date de naissance
+                    </span>
+                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                      {selectedPatient.birthDate}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                      Sexe / Groupe sanguin
+                    </span>
+                    <span className="font-semibold text-slate-900">
+                      {selectedPatient.gender === 'F' ? 'Féminin' : 'Masculin'} ·{' '}
+                      <span className="font-mono text-rose-700">
+                        {selectedPatient.bloodGroup}
+                      </span>
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                      Téléphone
+                    </span>
+                    <span className="font-mono text-slate-800 tabular-nums">
+                      {selectedPatient.phone}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                      Email
+                    </span>
+                    <span className="text-slate-800 break-all">
+                      {selectedPatient.email || '—'}
+                    </span>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                      Adresse / Domicile
+                    </span>
+                    <span className="text-slate-800">
+                      {selectedPatient.address || '—'}
+                    </span>
+                  </div>
+                  <div className="col-span-2 sm:col-span-4 pt-2 border-t border-slate-200 flex flex-wrap gap-x-6 gap-y-1">
+                    <span>
+                      <strong className="text-slate-600">
+                        Contact d’urgence :
+                      </strong>{' '}
+                      {selectedPatient.emergencyContactName || '—'}
+                    </span>
+                    <span>
+                      <strong className="text-slate-600">Tél. urgence :</strong>{' '}
+                      <span className="font-mono tabular-nums">
+                        {selectedPatient.emergencyContactPhone || '—'}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Medical Alerts & History */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 print-avoid-break">
+                <div className="border border-rose-200 bg-rose-50/40 rounded-lg p-3.5 text-xs">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-800 mb-1">
+                    Allergies connues / Alertes
+                  </span>
+                  <p className="text-slate-900 font-medium">
+                    {selectedPatient.allergies.length > 0
+                      ? selectedPatient.allergies.join(', ')
+                      : 'Aucune connue'}
+                  </p>
+                </div>
+                <div className="border border-slate-300 bg-slate-50/60 rounded-lg p-3.5 text-xs">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                    Antécédents & Pathologies chroniques
+                  </span>
+                  <p className="text-slate-900 font-medium">
+                    {selectedPatient.chronicConditions.length > 0
+                      ? selectedPatient.chronicConditions.join(', ')
+                      : 'Aucun'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Section 3: Insurance Coverage */}
+              {printSections.insurance && (
+                <div className="border border-slate-300 rounded-lg overflow-hidden print-avoid-break">
+                  <div className="px-4 py-2 bg-slate-100 border-b border-slate-300 text-xs font-bold uppercase tracking-wider text-slate-800">
+                    Couverture Assurance & Tiers Payant
+                  </div>
+                  <div className="p-4 space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                          Organisme assureur
+                        </span>
+                        <span className="font-semibold text-slate-900">
+                          {selectedPatient.insuranceProvider}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                          N° Police / Assuré
+                        </span>
+                        <span className="font-mono text-slate-800">
+                          {selectedPatient.insuranceNumber || 'N/A'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase tracking-wider text-slate-500">
+                          Taux de prise en charge
+                        </span>
+                        <span className="font-mono font-bold text-teal-800 tabular-nums">
+                          {selectedPatient.coverageRate}%
+                        </span>
+                      </div>
+                    </div>
+
+                    {Array.isArray(selectedPatient.insuranceHistory) &&
+                      selectedPatient.insuranceHistory.length > 0 && (
+                        <div className="pt-2 border-t border-slate-200">
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                            Historique des changements d’assurance
+                          </span>
+                          <table className="w-full text-left border-collapse text-[11px]">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-slate-600">
+                                <th className="py-1 pr-2">Date</th>
+                                <th className="py-1 px-2">Ancienne</th>
+                                <th className="py-1 px-2">Nouvelle</th>
+                                <th className="py-1 pl-2">Motif</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {selectedPatient.insuranceHistory.map(
+                                (item, idx) => (
+                                  <tr key={idx}>
+                                    <td className="py-1 pr-2 font-mono whitespace-nowrap">
+                                      {item.date}
+                                    </td>
+                                    <td className="py-1 px-2">
+                                      {item.previousProvider} (
+                                      {item.previousCoverageRate}%)
+                                    </td>
+                                    <td className="py-1 px-2 font-medium">
+                                      {item.newProvider} (
+                                      {item.newCoverageRate}%)
+                                    </td>
+                                    <td className="py-1 pl-2 text-slate-600">
+                                      {item.reason || '—'}
+                                    </td>
+                                  </tr>
+                                )
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                  </div>
+                </div>
+              )}
+
+              {/* Section 4: Latest Vital Signs */}
+              {printSections.vitalsLatest && (
+                <div className="border border-slate-300 rounded-lg overflow-hidden print-avoid-break">
+                  <div className="px-4 py-2 bg-slate-100 border-b border-slate-300 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold uppercase tracking-wider text-slate-800">
+                      Dernières Constantes Vitales
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+                      Relevé du {selectedPatient.vitals.recordedAt}
+                      {selectedPatient.vitals.recordedBy
+                        ? ` · Par ${selectedPatient.vitals.recordedBy}`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs font-mono tabular-nums">
+                    <div className="p-3">
+                      <span className="block font-sans text-[10px] uppercase text-slate-500">
+                        Tension (TA)
+                      </span>
+                      <span className="text-sm font-bold text-slate-900">
+                        {selectedPatient.vitals.bp}
+                      </span>
+                    </div>
+                    <div className="p-3">
+                      <span className="block font-sans text-[10px] uppercase text-slate-500">
+                        Fréq. cardiaque
+                      </span>
+                      <span className="text-sm font-bold text-slate-900">
+                        {selectedPatient.vitals.heartRate} bpm
+                      </span>
+                    </div>
+                    <div className="p-3">
+                      <span className="block font-sans text-[10px] uppercase text-slate-500">
+                        Température / SpO₂
+                      </span>
+                      <span className="text-sm font-bold text-slate-900">
+                        {selectedPatient.vitals.temperature} °C ·{' '}
+                        {selectedPatient.vitals.spo2}%
+                      </span>
+                    </div>
+                    <div className="p-3">
+                      <span className="block font-sans text-[10px] uppercase text-slate-500">
+                        Poids / Taille / IMC
+                      </span>
+                      <span className="text-sm font-bold text-slate-900">
+                        {selectedPatient.vitals.weight} kg
+                        {selectedPatient.vitals.height
+                          ? ` · ${selectedPatient.vitals.height} cm`
+                          : ''}
+                        {selectedBmi ? ` (${selectedBmi})` : ''}
+                      </span>
+                    </div>
+                  </div>
+                  {(selectedPatient.vitals.respiratoryRate ||
+                    selectedPatient.vitals.bloodGlucose ||
+                    selectedPatient.vitals.notes) && (
+                    <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-700 flex flex-wrap gap-x-5 gap-y-1">
+                      {selectedPatient.vitals.respiratoryRate ? (
+                        <span>
+                          FR :{' '}
+                          <strong className="font-mono">
+                            {selectedPatient.vitals.respiratoryRate} cpm
+                          </strong>
+                        </span>
+                      ) : null}
+                      {selectedPatient.vitals.bloodGlucose ? (
+                        <span>
+                          Glycémie :{' '}
+                          <strong className="font-mono">
+                            {selectedPatient.vitals.bloodGlucose} g/L
+                          </strong>
+                        </span>
+                      ) : null}
+                      {selectedPatient.vitals.notes ? (
+                        <span>Note : {selectedPatient.vitals.notes}</span>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Section 5: Vitals History Table */}
+              {printSections.vitalsHistory && vitalsHistoryList.length > 0 && (
+                <div className="border border-slate-300 rounded-lg overflow-hidden">
+                  <div className="px-4 py-2 bg-slate-100 border-b border-slate-300 text-xs font-bold uppercase tracking-wider text-slate-800">
+                    Historique des Constantes Enregistrées (
+                    {vitalsHistoryList.length})
+                  </div>
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
+                        <th className="py-1.5 px-3">Date & Heure</th>
+                        <th className="py-1.5 px-2">TA</th>
+                        <th className="py-1.5 px-2">FC</th>
+                        <th className="py-1.5 px-2">Temp.</th>
+                        <th className="py-1.5 px-2">SpO₂</th>
+                        <th className="py-1.5 px-2">Poids</th>
+                        <th className="py-1.5 px-2">FR / Glyc.</th>
+                        <th className="py-1.5 px-3">Agent</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 font-mono tabular-nums">
+                      {vitalsHistoryList.map((v, idx) => (
+                        <tr key={idx}>
+                          <td className="py-1.5 px-3 whitespace-nowrap">
+                            {v.recordedAt}
+                          </td>
+                          <td className="py-1.5 px-2">{v.bp}</td>
+                          <td className="py-1.5 px-2">{v.heartRate}</td>
+                          <td className="py-1.5 px-2">{v.temperature}°C</td>
+                          <td className="py-1.5 px-2">{v.spo2}%</td>
+                          <td className="py-1.5 px-2">{v.weight} kg</td>
+                          <td className="py-1.5 px-2 font-sans">
+                            {[
+                              v.respiratoryRate
+                                ? `${v.respiratoryRate} cpm`
+                                : null,
+                              v.bloodGlucose ? `${v.bloodGlucose} g/L` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || '—'}
+                          </td>
+                          <td className="py-1.5 px-3 font-sans">
+                            {v.recordedBy || '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Section 6: Admissions / Hospitalizations */}
+              {printSections.admissions && (
+                <div className="border border-slate-300 rounded-lg overflow-hidden">
+                  <div className="px-4 py-2 bg-slate-100 border-b border-slate-300 text-xs font-bold uppercase tracking-wider text-slate-800">
+                    Historique des Admissions & Hospitalisations (
+                    {selectedPatientAdmissions.length})
+                  </div>
+                  {selectedPatientAdmissions.length === 0 ? (
+                    <div className="px-4 py-3 text-xs text-slate-500">
+                      Aucune admission enregistrée pour ce patient.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
+                          <th className="py-1.5 px-3">N° Admission</th>
+                          <th className="py-1.5 px-2">Service(s) & Lit</th>
+                          <th className="py-1.5 px-2">Entrée</th>
+                          <th className="py-1.5 px-2">Sortie</th>
+                          <th className="py-1.5 px-2">Praticien</th>
+                          <th className="py-1.5 px-3">Statut</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {selectedPatientAdmissions.map((adm) => {
+                          const stays =
+                            adm.serviceStays && adm.serviceStays.length > 0
+                              ? adm.serviceStays
+                              : null;
+                          return (
+                            <tr key={adm.id}>
+                              <td className="py-1.5 px-3 font-mono font-semibold whitespace-nowrap">
+                                {adm.id}
+                              </td>
+                              <td className="py-1.5 px-2">
+                                {stays
+                                  ? stays
+                                      .map((s) => `${s.department} (${s.roomBed})`)
+                                      .join(' → ')
+                                  : `${adm.department} (${adm.roomBed})`}
+                              </td>
+                              <td className="py-1.5 px-2 font-mono whitespace-nowrap">
+                                {adm.admissionDate} {adm.admissionTime}
+                              </td>
+                              <td className="py-1.5 px-2 font-mono whitespace-nowrap">
+                                {adm.dischargeDate || 'En cours'}
+                              </td>
+                              <td className="py-1.5 px-2">
+                                {adm.attendingDoctor || '—'}
+                              </td>
+                              <td className="py-1.5 px-3 font-semibold whitespace-nowrap">
+                                {adm.status}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+
+              {/* Section 7: Clinical Notes */}
+              {printSections.notes && (
+                <div className="border border-slate-300 rounded-lg overflow-hidden">
+                  <div className="px-4 py-2 bg-slate-100 border-b border-slate-300 text-xs font-bold uppercase tracking-wider text-slate-800">
+                    Observations Cliniques & Comptes Rendus (
+                    {selectedPatient.clinicalNotes.length})
+                  </div>
+                  {selectedPatient.clinicalNotes.length === 0 ? (
+                    <div className="px-4 py-3 text-xs text-slate-500">
+                      Aucune observation clinique enregistrée.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-200 text-xs">
+                      {selectedPatient.clinicalNotes.map((note, idx) => (
+                        <div key={idx} className="p-3.5 space-y-1 print-avoid-break">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-slate-900">
+                              {note.doctor}{' '}
+                              <span className="font-normal text-slate-500">
+                                · {note.specialty}
+                              </span>
+                            </span>
+                            <span className="font-mono text-slate-500 tabular-nums">
+                              {note.date}
+                            </span>
+                          </div>
+                          <p className="text-slate-800 leading-relaxed">
+                            {note.summary}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Official Legal Footer & Physician Signature Block */}
+              <div className="pt-4 border-t border-slate-300 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-[11px] print-avoid-break">
+                <div className="space-y-1 max-w-md text-slate-600">
+                  <p>
+                    Document édité par <strong>{activeUserName}</strong> le{' '}
+                    <span className="font-mono">{printGeneratedAt}</span>.
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {documentHeaderConfig.footerLegalNote ||
+                      'Document médical confidentiel — Usage strictement réservé au personnel soignant habilité.'}
+                  </p>
+                </div>
+                <div className="border border-slate-300 rounded px-6 py-4 text-center min-w-[200px]">
+                  <span className="block font-semibold text-slate-800 text-[11px]">
+                    Signature & Cachet du Médecin
+                  </span>
+                  <span className="block h-10" />
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {documentHeaderConfig.facilityName}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
