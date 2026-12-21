@@ -868,6 +868,11 @@ export const INITIAL_MEDICATION_CATALOG: MedicationCatalogItem[] = [
     category: 'Antipaludique',
     defaultUnitPrice: 3500,
     defaultMinThreshold: 25,
+    priceTiers: [
+      { id: 'PT-ART-1', label: 'Prix Public', unitPrice: 3500, isDefault: true },
+      { id: 'PT-ART-2', label: 'Assuré / Tiers Payant', unitPrice: 3200 },
+      { id: 'PT-ART-3', label: 'Tarif Urgences', unitPrice: 4000 },
+    ],
     suppliers: [
       { supplierId: 'FOUR-01', supplierName: 'DPCI (Distribution Pharmaceutique CI)', purchasePrice: 2450, supplierRef: 'DP-ART60', leadTimeDays: 2 },
       { supplierId: 'FOUR-02', supplierName: 'COPHARMED Côte d’Ivoire', purchasePrice: 2600, supplierRef: 'CP-8821', leadTimeDays: 1 },
@@ -883,6 +888,11 @@ export const INITIAL_MEDICATION_CATALOG: MedicationCatalogItem[] = [
     category: 'Antipaludique',
     defaultUnitPrice: 2800,
     defaultMinThreshold: 25,
+    priceTiers: [
+      { id: 'PT-COA-1', label: 'Prix Public', unitPrice: 2800, isDefault: true },
+      { id: 'PT-COA-2', label: 'Programme Palu / Social', unitPrice: 1800 },
+      { id: 'PT-COA-3', label: 'Assuré / Tiers Payant', unitPrice: 2600 },
+    ],
     suppliers: [
       { supplierId: 'FOUR-01', supplierName: 'DPCI (Distribution Pharmaceutique CI)', purchasePrice: 1950, supplierRef: 'DP-COA80', leadTimeDays: 2 },
       { supplierId: 'FOUR-03', supplierName: 'TEDIS Pharma CI', purchasePrice: 1850, supplierRef: 'TD-COA480', leadTimeDays: 2 },

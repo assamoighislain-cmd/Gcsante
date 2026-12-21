@@ -326,6 +326,13 @@ export interface MedicationSupplierPrice {
   leadTimeDays?: number;
 }
 
+export interface MedicationPriceTier {
+  id: string;
+  label: string; // Ex: "Prix Public", "Assuré / Tiers Payant", "Urgences", "Social"
+  unitPrice: number; // Prix de vente unitaire (FCFA)
+  isDefault?: boolean;
+}
+
 export interface MedicationCatalogItem {
   id: string;
   codeCip: string;
@@ -335,6 +342,7 @@ export interface MedicationCatalogItem {
   category: MedicationCategory;
   defaultUnitPrice: number;
   defaultMinThreshold: number;
+  priceTiers?: MedicationPriceTier[];
   suppliers?: MedicationSupplierPrice[];
 }
 
@@ -530,6 +538,7 @@ export interface DispensationItem {
   storageLocation: string;
   quantity: number;
   unitPrice: number;
+  priceTypeLabel?: string;
   purchasePrice: number;
   supplierName?: string;
   posology: string;
