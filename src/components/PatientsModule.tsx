@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   BedDouble,
   CalendarPlus,
+  CheckCircle2,
+  ClipboardList,
+  Edit3,
   FilePlus2,
   HeartPulse,
-  Phone,
+  History,
   Plus,
   Receipt,
   Search,
@@ -13,7 +16,13 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { NavigationTab, Patient } from '../types/gcsante';
+import {
+  InsuranceChangeRecord,
+  InsuranceProvider,
+  NavigationTab,
+  Patient,
+  VitalSigns,
+} from '../types/gcsante';
 import {
   generatePatientBarcode,
   PRACTITIONERS,
@@ -21,102 +30,381 @@ import {
 
 interface PatientsModuleProps {
   patients: Patient[];
+  insuranceProviders: InsuranceProvider[];
+  activeUserName: string;
   onAddPatient: (patient: Patient) => void;
   onUpdatePatient: (patient: Patient) => void;
+  onAddInsuranceProvider: (provider: InsuranceProvider) => void;
+  onUpdateInsuranceProvider: (
+    provider: InsuranceProvider,
+    previousName?: string
+  ) => void;
   onNavigateWithPatient: (tab: NavigationTab, patientId: string) => void;
+}
+
+function getNowLocalDateTimeInput(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+    now.getDate()
+  )}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function formatDateTimeDisplay(value: string): string {
+  return value.replace('T', ' ').slice(0, 16);
+}
+
+function computeBmi(weightKg: number, heightCm?: number): string | null {
+  if (!weightKg || !heightCm || heightCm <= 0) return null;
+  const hM = heightCm / 100;
+  const bmi = weightKg / (hM * hM);
+  if (!Number.isFinite(bmi) || bmi <= 0) return null;
+  return bmi.toFixed(1);
 }
 
 export const PatientsModule: React.FC<PatientsModuleProps> = ({
   patients,
+  insuranceProviders,
+  activeUserName,
   onAddPatient,
   onUpdatePatient,
+  onAddInsuranceProvider,
+  onUpdateInsuranceProvider,
   onNavigateWithPatient,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | Patient['status']>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | Patient['status']>(
+    'ALL'
+  );
   const [selectedPatientId, setSelectedPatientId] = useState<string>(
     patients[0]?.id || ''
   );
+
+  const activeProviders = useMemo(
+    () => insuranceProviders.filter((ins) => ins.active),
+    [insuranceProviders]
+  );
+
+  const defaultProvider =
+    activeProviders[0] ||
+    insuranceProviders[0] || {
+      id: 'INS-DEFAULT',
+      name: 'Sans assurance (Tarif direct)',
+      defaultCoverageRate: 0,
+      active: true,
+    };
 
   // Modal state for new patient
   const [showNewPatientModal, setShowNewPatientModal] = useState(false);
   const [newFullName, setNewFullName] = useState('');
   const [newBirthDate, setNewBirthDate] = useState('1990-05-15');
   const [newGender, setNewGender] = useState<'F' | 'M'>('F');
-  const [newBloodGroup, setNewBloodGroup] = useState<Patient['bloodGroup']>('O+');
+  const [newBloodGroup, setNewBloodGroup] =
+    useState<Patient['bloodGroup']>('O+');
   const [newPhone, setNewPhone] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newAddress, setNewAddress] = useState('');
   const [newEmergencyName, setNewEmergencyName] = useState('');
   const [newEmergencyPhone, setNewEmergencyPhone] = useState('');
-  const [newInsurance, setNewInsurance] = useState('MCI Care Santé');
+  const [newInsurance, setNewInsurance] = useState(defaultProvider.name);
   const [newInsuranceNum, setNewInsuranceNum] = useState('');
-  const [newCoverageRate, setNewCoverageRate] = useState<number>(80);
+  const [newCoverageRate, setNewCoverageRate] = useState<number>(
+    defaultProvider.defaultCoverageRate
+  );
   const [newAllergies, setNewAllergies] = useState('');
   const [newChronic, setNewChronic] = useState('');
+
+  // Modal state for managing insurance providers (add / edit)
+  const [showInsuranceManager, setShowInsuranceManager] = useState(false);
+  const [editingProviderId, setEditingProviderId] = useState<string | null>(
+    null
+  );
+  const [insName, setInsName] = useState('');
+  const [insCode, setInsCode] = useState('');
+  const [insRate, setInsRate] = useState<number>(80);
+  const [insPhone, setInsPhone] = useState('');
+  const [insEmail, setInsEmail] = useState('');
+  const [insActive, setInsActive] = useState(true);
+  const [insError, setInsError] = useState('');
+  const [insSavedBanner, setInsSavedBanner] = useState('');
+
+  // Modal state for changing a patient's insurance
+  const [showChangeInsuranceModal, setShowChangeInsuranceModal] =
+    useState(false);
+  const [chgProvider, setChgProvider] = useState('');
+  const [chgNumber, setChgNumber] = useState('');
+  const [chgRate, setChgRate] = useState<number>(80);
+  const [chgReason, setChgReason] = useState('');
+
+  // Insurance history toggle
+  const [showInsuranceHistory, setShowInsuranceHistory] = useState(false);
 
   // Clinical note form
   const [noteDoctor, setNoteDoctor] = useState(PRACTITIONERS[0].name);
   const [noteSummary, setNoteSummary] = useState('');
 
-  // Vitals update form
+  // Vitals sheet form & history
   const [editingVitals, setEditingVitals] = useState(false);
+  const [showVitalsHistory, setShowVitalsHistory] = useState(true);
+  const [vitalsSavedMessage, setVitalsSavedMessage] = useState('');
   const [vBp, setVBp] = useState('120/80 mmHg');
-  const [vHr, setVHr] = useState(74);
-  const [vTemp, setVTemp] = useState(37.0);
-  const [vSpo2, setVSpo2] = useState(98);
-  const [vWeight, setVWeight] = useState(70);
+  const [vHr, setVHr] = useState<number>(74);
+  const [vTemp, setVTemp] = useState<number>(37.0);
+  const [vSpo2, setVSpo2] = useState<number>(98);
+  const [vRespRate, setVRespRate] = useState<string>('16');
+  const [vWeight, setVWeight] = useState<number>(70);
+  const [vHeight, setVHeight] = useState<string>('');
+  const [vGlucose, setVGlucose] = useState<string>('');
+  const [vRecordedAt, setVRecordedAt] = useState<string>(
+    getNowLocalDateTimeInput()
+  );
+  const [vRecordedBy, setVRecordedBy] = useState<string>(activeUserName);
+  const [vNotes, setVNotes] = useState<string>('');
 
   const filteredPatients = patients.filter((p) => {
+    const q = searchQuery.toLowerCase();
     const matchesSearch =
-      p.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.fullName.toLowerCase().includes(q) ||
+      p.id.toLowerCase().includes(q) ||
       p.phone.includes(searchQuery) ||
-      p.insuranceProvider.toLowerCase().includes(searchQuery.toLowerCase());
+      p.insuranceProvider.toLowerCase().includes(q);
     const matchesStatus = statusFilter === 'ALL' || p.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
 
   const selectedPatient =
-    patients.find((p) => p.id === selectedPatientId) || filteredPatients[0] || null;
+    patients.find((p) => p.id === selectedPatientId) ||
+    filteredPatients[0] ||
+    null;
 
+  const ensureProviderInOptions = (currentName: string): InsuranceProvider[] => {
+    const list = [...insuranceProviders];
+    if (
+      currentName &&
+      !list.some((item) => item.name.toLowerCase() === currentName.toLowerCase())
+    ) {
+      list.push({
+        id: 'LEGACY',
+        name: currentName,
+        defaultCoverageRate: 0,
+        active: true,
+      });
+    }
+    return list;
+  };
+
+  // Vitals sheet helpers
   const handleOpenVitalsEditor = (p: Patient) => {
-    setVBp(p.vitals.bp);
-    setVHr(p.vitals.heartRate);
-    setVTemp(p.vitals.temperature);
-    setVSpo2(p.vitals.spo2);
-    setVWeight(p.vitals.weight);
+    setVBp(p.vitals.bp || '120/80 mmHg');
+    setVHr(p.vitals.heartRate || 74);
+    setVTemp(p.vitals.temperature || 37.0);
+    setVSpo2(p.vitals.spo2 || 98);
+    setVRespRate(
+      typeof p.vitals.respiratoryRate === 'number'
+        ? String(p.vitals.respiratoryRate)
+        : '16'
+    );
+    setVWeight(p.vitals.weight || 70);
+    setVHeight(typeof p.vitals.height === 'number' ? String(p.vitals.height) : '');
+    setVGlucose(
+      typeof p.vitals.bloodGlucose === 'number'
+        ? String(p.vitals.bloodGlucose)
+        : ''
+    );
+    setVRecordedAt(getNowLocalDateTimeInput());
+    setVRecordedBy(activeUserName);
+    setVNotes('');
+    setVitalsSavedMessage('');
     setEditingVitals(true);
   };
 
   const handleSaveVitals = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPatient) return;
-    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+    const newEntry: VitalSigns = {
+      bp: vBp.trim() || '120/80 mmHg',
+      heartRate: Number(vHr) || 0,
+      temperature: Number(vTemp) || 0,
+      spo2: Number(vSpo2) || 0,
+      weight: Number(vWeight) || 0,
+      respiratoryRate: vRespRate.trim() ? Number(vRespRate) : undefined,
+      height: vHeight.trim() ? Number(vHeight) : undefined,
+      bloodGlucose: vGlucose.trim() ? Number(vGlucose) : undefined,
+      recordedBy: vRecordedBy.trim() || activeUserName,
+      notes: vNotes.trim() || undefined,
+      recordedAt: formatDateTimeDisplay(
+        vRecordedAt || getNowLocalDateTimeInput()
+      ),
+    };
+
+    const existingHistory =
+      Array.isArray(selectedPatient.vitalsHistory) &&
+      selectedPatient.vitalsHistory.length > 0
+        ? selectedPatient.vitalsHistory
+        : [selectedPatient.vitals];
+
     onUpdatePatient({
       ...selectedPatient,
-      vitals: {
-        bp: vBp,
-        heartRate: Number(vHr),
-        temperature: Number(vTemp),
-        spo2: Number(vSpo2),
-        weight: Number(vWeight),
-        recordedAt: nowStr,
-      },
+      vitals: newEntry,
+      vitalsHistory: [newEntry, ...existingHistory],
     });
     setEditingVitals(false);
+    setShowVitalsHistory(true);
+    setVitalsSavedMessage(
+      `Relevé de constantes enregistré le ${newEntry.recordedAt}.`
+    );
+  };
+
+  // Insurance manager helpers
+  const resetInsuranceForm = () => {
+    setEditingProviderId(null);
+    setInsName('');
+    setInsCode('');
+    setInsRate(80);
+    setInsPhone('');
+    setInsEmail('');
+    setInsActive(true);
+    setInsError('');
+  };
+
+  const handleOpenInsuranceManager = (providerToEdit?: InsuranceProvider) => {
+    setInsSavedBanner('');
+    setInsError('');
+    if (providerToEdit) {
+      setEditingProviderId(providerToEdit.id);
+      setInsName(providerToEdit.name);
+      setInsCode(providerToEdit.code || '');
+      setInsRate(providerToEdit.defaultCoverageRate);
+      setInsPhone(providerToEdit.phone || '');
+      setInsEmail(providerToEdit.email || '');
+      setInsActive(providerToEdit.active);
+    } else {
+      resetInsuranceForm();
+    }
+    setShowInsuranceManager(true);
+  };
+
+  const handleSaveInsuranceProvider = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = insName.trim();
+    if (!trimmedName) {
+      setInsError('Veuillez saisir le nom de l’assurance.');
+      return;
+    }
+    const duplicate = insuranceProviders.find(
+      (ins) =>
+        ins.name.toLowerCase() === trimmedName.toLowerCase() &&
+        ins.id !== editingProviderId
+    );
+    if (duplicate) {
+      setInsError('Une assurance avec ce nom existe déjà.');
+      return;
+    }
+    const clampedRate = Math.max(0, Math.min(100, Number(insRate) || 0));
+
+    if (editingProviderId) {
+      const previous = insuranceProviders.find(
+        (ins) => ins.id === editingProviderId
+      );
+      const updated: InsuranceProvider = {
+        id: editingProviderId,
+        name: trimmedName,
+        code: insCode.trim() || undefined,
+        defaultCoverageRate: clampedRate,
+        phone: insPhone.trim() || undefined,
+        email: insEmail.trim() || undefined,
+        active: insActive,
+      };
+      onUpdateInsuranceProvider(updated, previous?.name);
+      if (newInsurance === previous?.name) {
+        setNewInsurance(updated.name);
+      }
+      if (chgProvider === previous?.name) {
+        setChgProvider(updated.name);
+      }
+      setInsSavedBanner(`Assurance « ${updated.name} » modifiée.`);
+    } else {
+      const nextIdx = insuranceProviders.length + 1;
+      const newProvider: InsuranceProvider = {
+        id: `INS-${String(nextIdx).padStart(2, '0')}-${Date.now()
+          .toString()
+          .slice(-3)}`,
+        name: trimmedName,
+        code: insCode.trim() || undefined,
+        defaultCoverageRate: clampedRate,
+        phone: insPhone.trim() || undefined,
+        email: insEmail.trim() || undefined,
+        active: insActive,
+      };
+      onAddInsuranceProvider(newProvider);
+      if (showNewPatientModal) {
+        setNewInsurance(newProvider.name);
+        setNewCoverageRate(newProvider.defaultCoverageRate);
+      }
+      if (showChangeInsuranceModal) {
+        setChgProvider(newProvider.name);
+        setChgRate(newProvider.defaultCoverageRate);
+      }
+      setInsSavedBanner(`Assurance « ${newProvider.name} » ajoutée au menu.`);
+    }
+    resetInsuranceForm();
+  };
+
+  // Change patient insurance helpers
+  const handleOpenChangeInsurance = (p: Patient) => {
+    setChgProvider(p.insuranceProvider || defaultProvider.name);
+    setChgNumber(p.insuranceNumber === 'N/A' ? '' : p.insuranceNumber);
+    setChgRate(p.coverageRate);
+    setChgReason('');
+    setShowChangeInsuranceModal(true);
+  };
+
+  const handleConfirmChangeInsurance = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPatient) return;
+    const nextProvider = chgProvider.trim() || defaultProvider.name;
+    const nextNumber = chgNumber.trim() || 'N/A';
+    const nextRate = Math.max(0, Math.min(100, Number(chgRate) || 0));
+
+    const changeRecord: InsuranceChangeRecord = {
+      date: formatDateTimeDisplay(getNowLocalDateTimeInput()),
+      previousProvider: selectedPatient.insuranceProvider,
+      newProvider: nextProvider,
+      previousCoverageRate: selectedPatient.coverageRate,
+      newCoverageRate: nextRate,
+      previousNumber: selectedPatient.insuranceNumber,
+      newNumber: nextNumber,
+      reason: chgReason.trim() || undefined,
+      changedBy: activeUserName,
+    };
+
+    onUpdatePatient({
+      ...selectedPatient,
+      insuranceProvider: nextProvider,
+      insuranceNumber: nextNumber,
+      coverageRate: nextRate,
+      insuranceHistory: [
+        changeRecord,
+        ...(selectedPatient.insuranceHistory || []),
+      ],
+    });
+    setShowChangeInsuranceModal(false);
+    setShowInsuranceHistory(true);
   };
 
   const handleAddClinicalNote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPatient || !noteSummary.trim()) return;
-    const prac = PRACTITIONERS.find((p) => p.name === noteDoctor) || PRACTITIONERS[0];
+    const prac =
+      PRACTITIONERS.find((p) => p.name === noteDoctor) || PRACTITIONERS[0];
+    const today = new Date().toISOString().slice(0, 10);
     const updated: Patient = {
       ...selectedPatient,
-      lastVisit: '2026-11-03',
+      lastVisit: today,
       clinicalNotes: [
         {
-          date: '2026-11-03',
+          date: today,
           doctor: prac.name,
           specialty: prac.specialty,
           summary: noteSummary.trim(),
@@ -133,6 +421,17 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     if (!newFullName.trim()) return;
     const nextNum = 101 + patients.length;
     const newId = `PAT-2026-0${nextNum}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const nowDisplay = formatDateTimeDisplay(getNowLocalDateTimeInput());
+    const initialVitals: VitalSigns = {
+      bp: '120/78 mmHg',
+      heartRate: 72,
+      temperature: 36.8,
+      spo2: 99,
+      weight: 68.0,
+      recordedBy: activeUserName,
+      recordedAt: nowDisplay,
+    };
     const created: Patient = {
       id: newId,
       barcode: generatePatientBarcode(newId),
@@ -145,31 +444,32 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
       address: newAddress || 'Abidjan',
       emergencyContactName: newEmergencyName || 'Contact Familial',
       emergencyContactPhone: newEmergencyPhone || '+225 07 00 00 00 00',
-      insuranceProvider: newInsurance || 'Sans assurance',
+      insuranceProvider: newInsurance || defaultProvider.name,
       insuranceNumber: newInsuranceNum || 'N/A',
-      coverageRate: Number(newCoverageRate) || 0,
+      coverageRate: Math.max(0, Math.min(100, Number(newCoverageRate) || 0)),
       allergies: newAllergies
-        ? newAllergies.split(',').map((s) => s.trim()).filter(Boolean)
+        ? newAllergies
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
         : ['Aucune connue'],
       chronicConditions: newChronic
-        ? newChronic.split(',').map((s) => s.trim()).filter(Boolean)
+        ? newChronic
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
         : ['Aucune'],
-      vitals: {
-        bp: '120/78 mmHg',
-        heartRate: 72,
-        temperature: 36.8,
-        spo2: 99,
-        weight: 68.0,
-        recordedAt: '2026-11-03 09:30',
-      },
-      lastVisit: '2026-11-03',
+      vitals: initialVitals,
+      vitalsHistory: [initialVitals],
+      lastVisit: today,
       status: 'Actif',
       clinicalNotes: [
         {
-          date: '2026-11-03',
+          date: today,
           doctor: 'Dr. Kouassi Marc-Antoine',
           specialty: 'Médecine Générale',
-          summary: 'Ouverture du dossier médical informatisé GCsanté et bilan initial d’admission.',
+          summary:
+            'Ouverture du dossier médical informatisé GCsanté et bilan initial d’admission.',
         },
       ],
     };
@@ -180,9 +480,26 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     setNewPhone('');
     setNewEmail('');
     setNewAddress('');
+    setNewEmergencyName('');
+    setNewEmergencyPhone('');
+    setNewInsuranceNum('');
     setNewAllergies('');
     setNewChronic('');
   };
+
+  const selectedBmi = selectedPatient
+    ? computeBmi(selectedPatient.vitals.weight, selectedPatient.vitals.height)
+    : null;
+  const draftBmi = computeBmi(
+    Number(vWeight),
+    vHeight.trim() ? Number(vHeight) : undefined
+  );
+  const vitalsHistoryList: VitalSigns[] = selectedPatient
+    ? Array.isArray(selectedPatient.vitalsHistory) &&
+      selectedPatient.vitalsHistory.length > 0
+      ? selectedPatient.vitalsHistory
+      : [selectedPatient.vitals]
+    : [];
 
   return (
     <div className="space-y-6">
@@ -193,17 +510,34 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
             Dossiers Médicaux Patients
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Gestion centralisée des constantes vitales, antécédents, couvertures d’assurance et observations cliniques.
+            Gestion centralisée des constantes vitales, antécédents,
+            assurances et observations cliniques.
           </p>
         </div>
 
-        <button
-          onClick={() => setShowNewPatientModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <UserPlus className="w-4 h-4" />
-          Nouveau dossier patient
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleOpenInsuranceManager()}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ShieldCheck className="w-4 h-4 text-teal-700" />
+            Gérer les assurances ({insuranceProviders.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setNewInsurance(defaultProvider.name);
+              setNewCoverageRate(defaultProvider.defaultCoverageRate);
+              setShowNewPatientModal(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            Nouveau dossier patient
+          </button>
+        </div>
       </div>
 
       {/* Search & Filter Bar */}
@@ -220,23 +554,25 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
         </div>
 
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
-          {(['ALL', 'Actif', 'Hospitalisé', 'En consultation'] as const).map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                statusFilter === st
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {st === 'ALL' ? `Tous (${patients.length})` : st}
-            </button>
-          ))}
+          {(['ALL', 'Actif', 'Hospitalisé', 'En consultation'] as const).map(
+            (st) => (
+              <button
+                key={st}
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  statusFilter === st
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st === 'ALL' ? `Tous (${patients.length})` : st}
+              </button>
+            )
+          )}
         </div>
       </div>
 
-      {/* Split Workspace: Patient Directory Table (Left 5 cols) + Active Medical Record (Right 7 cols) */}
+      {/* Split Workspace: Patient Directory (5 cols) + Active Medical Record (7 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Directory List */}
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -249,7 +585,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
             </span>
           </div>
 
-          <div className="divide-y divide-slate-200 max-h-[640px] overflow-y-auto">
+          <div className="divide-y divide-slate-200 max-h-[680px] overflow-y-auto">
             {filteredPatients.length === 0 ? (
               <div className="p-8 text-center">
                 <p className="text-xs text-slate-500">
@@ -266,6 +602,8 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                     onClick={() => {
                       setSelectedPatientId(p.id);
                       setEditingVitals(false);
+                      setVitalsSavedMessage('');
+                      setShowInsuranceHistory(false);
                     }}
                     className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer flex items-start justify-between gap-3 ${
                       isSelected ? 'bg-teal-50/70' : 'hover:bg-slate-50'
@@ -288,7 +626,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                       <div className="mt-1 text-xs text-slate-500">
                         <span>{p.insuranceProvider}</span>
                         <span className="mx-1.5">·</span>
-                        <span className="font-mono tabular-nums">Couv. {p.coverageRate}%</span>
+                        <span className="font-mono tabular-nums">
+                          Couv. {p.coverageRate}%
+                        </span>
                       </div>
                     </div>
 
@@ -334,27 +674,38 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                   </h2>
                   <p className="text-xs text-slate-600 mt-1">
                     {selectedPatient.address} · Tél :{' '}
-                    <span className="font-mono tabular-nums">{selectedPatient.phone}</span>
+                    <span className="font-mono tabular-nums">
+                      {selectedPatient.phone}
+                    </span>
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
-                    onClick={() => onNavigateWithPatient('admissions', selectedPatient.id)}
+                    onClick={() =>
+                      onNavigateWithPatient('admissions', selectedPatient.id)
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <BedDouble className="w-3.5 h-3.5 text-teal-700" />
                     Admettre
                   </button>
                   <button
-                    onClick={() => onNavigateWithPatient('appointments', selectedPatient.id)}
+                    onClick={() =>
+                      onNavigateWithPatient('appointments', selectedPatient.id)
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <CalendarPlus className="w-3.5 h-3.5 text-teal-700" />
                     Nouveau RDV
                   </button>
                   <button
-                    onClick={() => onNavigateWithPatient('billing_cashier', selectedPatient.id)}
+                    onClick={() =>
+                      onNavigateWithPatient(
+                        'billing_cashier',
+                        selectedPatient.id
+                      )
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Receipt className="w-3.5 h-3.5" />
@@ -363,164 +714,479 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 </div>
               </div>
 
-              {/* Vital Signs Strip */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
+              {/* Vital Signs Section & Dedicated Recording Sheet */}
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <HeartPulse className="w-4 h-4 text-teal-700" />
-                    <h3 className="text-xs font-semibold text-slate-900">
-                      Constantes Vitales (Relevé du {selectedPatient.vitals.recordedAt})
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Fiche des Constantes Vitales
                     </h3>
+                    <span className="text-xs text-slate-500 font-mono tabular-nums">
+                      (Dernier relevé : {selectedPatient.vitals.recordedAt})
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      editingVitals
-                        ? setEditingVitals(false)
-                        : handleOpenVitalsEditor(selectedPatient)
-                    }
-                    className="text-xs font-medium text-teal-700 hover:underline cursor-pointer"
-                  >
-                    {editingVitals ? 'Annuler' : 'Actualiser les constantes'}
-                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowVitalsHistory((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      Historique ({vitalsHistoryList.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        editingVitals
+                          ? setEditingVitals(false)
+                          : handleOpenVitalsEditor(selectedPatient)
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                        editingVitals
+                          ? 'text-slate-700 bg-slate-200 hover:bg-slate-300'
+                          : 'text-white bg-teal-700 hover:bg-teal-800'
+                      }`}
+                    >
+                      {editingVitals ? (
+                        <>
+                          <X className="w-3.5 h-3.5" />
+                          Fermer la fiche
+                        </>
+                      ) : (
+                        <>
+                          <ClipboardList className="w-3.5 h-3.5" />
+                          Enregistrer des constantes
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
-                {editingVitals ? (
+                {vitalsSavedMessage && (
+                  <div className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-teal-700" />
+                    <span>{vitalsSavedMessage}</span>
+                  </div>
+                )}
+
+                {/* Dedicated Vital Signs Recording Form */}
+                {editingVitals && (
                   <form
                     onSubmit={handleSaveVitals}
-                    className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3"
+                    className="p-4 bg-teal-50/40 border border-teal-200 rounded-xl space-y-4"
                   >
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    <div className="flex items-center justify-between border-b border-teal-100 pb-2">
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">
-                          Tension Art.
+                        <h4 className="text-xs font-bold text-slate-900">
+                          Nouveau relevé — Fiche de saisie des constantes
+                        </h4>
+                        <p className="text-[11px] text-slate-600">
+                          Patient : {selectedPatient.fullName} ({selectedPatient.id})
+                        </p>
+                      </div>
+                      {draftBmi && (
+                        <span className="text-xs font-mono tabular-nums font-semibold text-teal-800 bg-white border border-teal-200 px-2.5 py-1 rounded-md">
+                          IMC : {draftBmi} kg/m²
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Date & heure du relevé *
+                        </label>
+                        <input
+                          type="datetime-local"
+                          required
+                          value={vRecordedAt}
+                          onChange={(e) => setVRecordedAt(e.target.value)}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Relevé par (Infirmier / Médecin)
                         </label>
                         <input
                           type="text"
-                          value={vBp}
-                          onChange={(e) => setVBp(e.target.value)}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">
-                          Pouls (bpm)
-                        </label>
-                        <input
-                          type="number"
-                          value={vHr}
-                          onChange={(e) => setVHr(Number(e.target.value))}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">
-                          Temp. (°C)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={vTemp}
-                          onChange={(e) => setVTemp(Number(e.target.value))}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">
-                          SpO2 (%)
-                        </label>
-                        <input
-                          type="number"
-                          value={vSpo2}
-                          onChange={(e) => setVSpo2(Number(e.target.value))}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">
-                          Poids (kg)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={vWeight}
-                          onChange={(e) => setVWeight(Number(e.target.value))}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                          value={vRecordedBy}
+                          onChange={(e) => setVRecordedBy(e.target.value)}
+                          placeholder="Nom de l'agent"
+                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
                         />
                       </div>
                     </div>
-                    <div className="flex justify-end">
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Tension artérielle *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={vBp}
+                          onChange={(e) => setVBp(e.target.value)}
+                          placeholder="120/80 mmHg"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Pouls (bpm) *
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min={20}
+                          max={250}
+                          value={vHr}
+                          onChange={(e) => setVHr(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Température (°C) *
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          step="0.1"
+                          min={30}
+                          max={45}
+                          value={vTemp}
+                          onChange={(e) => setVTemp(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          SpO2 (%) *
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min={50}
+                          max={100}
+                          value={vSpo2}
+                          onChange={(e) => setVSpo2(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Fréq. resp. (cpm)
+                        </label>
+                        <input
+                          type="number"
+                          min={5}
+                          max={80}
+                          value={vRespRate}
+                          onChange={(e) => setVRespRate(e.target.value)}
+                          placeholder="16"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Poids (kg) *
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          step="0.1"
+                          min={0.5}
+                          max={350}
+                          value={vWeight}
+                          onChange={(e) => setVWeight(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Taille (cm)
+                        </label>
+                        <input
+                          type="number"
+                          min={30}
+                          max={250}
+                          value={vHeight}
+                          onChange={(e) => setVHeight(e.target.value)}
+                          placeholder="170"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Glycémie (g/L)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          max={15}
+                          value={vGlucose}
+                          onChange={(e) => setVGlucose(e.target.value)}
+                          placeholder="0.95"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        Observations / Signes d’accompagnement (optionnel)
+                      </label>
+                      <input
+                        type="text"
+                        value={vNotes}
+                        onChange={(e) => setVNotes(e.target.value)}
+                        placeholder="Ex: Patient calme, à jeun, céphalées légères..."
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditingVitals(false)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md cursor-pointer"
+                      >
+                        Annuler
+                      </button>
                       <button
                         type="submit"
-                        className="px-3 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
+                        className="px-4 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
                       >
-                        Enregistrer le relevé
+                        Enregistrer la fiche de constantes
                       </button>
                     </div>
                   </form>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border border-slate-200 rounded-lg bg-slate-50/50">
-                    <div className="p-3">
-                      <span className="block text-[11px] text-slate-500">Pression Art.</span>
-                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                        {selectedPatient.vitals.bp}
+                )}
+
+                {/* Latest Vital Signs Summary Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border border-slate-200 rounded-lg bg-slate-50/50">
+                  <div className="p-3">
+                    <span className="block text-[11px] text-slate-500">
+                      Pression Art.
+                    </span>
+                    <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                      {selectedPatient.vitals.bp}
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    <span className="block text-[11px] text-slate-500">
+                      Pouls
+                    </span>
+                    <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                      {selectedPatient.vitals.heartRate} bpm
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    <span className="block text-[11px] text-slate-500">
+                      Température
+                    </span>
+                    <span
+                      className={`text-sm font-bold font-mono tabular-nums ${
+                        selectedPatient.vitals.temperature >= 38.0
+                          ? 'text-red-700'
+                          : 'text-slate-900'
+                      }`}
+                    >
+                      {selectedPatient.vitals.temperature.toFixed(1)} °C
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    <span className="block text-[11px] text-slate-500">
+                      SpO2
+                    </span>
+                    <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                      {selectedPatient.vitals.spo2} %
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    <span className="block text-[11px] text-slate-500">
+                      Poids {selectedPatient.vitals.height ? '/ Taille' : ''}
+                    </span>
+                    <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                      {selectedPatient.vitals.weight} kg
+                      {selectedPatient.vitals.height
+                        ? ` · ${selectedPatient.vitals.height}cm`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    <span className="block text-[11px] text-slate-500">
+                      {selectedBmi ? 'IMC / Glycémie' : 'Resp. / Glycémie'}
+                    </span>
+                    <span className="text-xs font-bold font-mono tabular-nums text-slate-900">
+                      {selectedBmi
+                        ? `${selectedBmi}`
+                        : selectedPatient.vitals.respiratoryRate
+                        ? `${selectedPatient.vitals.respiratoryRate} cpm`
+                        : '—'}
+                      {selectedPatient.vitals.bloodGlucose
+                        ? ` · ${selectedPatient.vitals.bloodGlucose} g/L`
+                        : ''}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Vitals History Table */}
+                {showVitalsHistory && vitalsHistoryList.length > 0 && (
+                  <div className="border border-slate-200 rounded-lg overflow-hidden">
+                    <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-slate-700">
+                        Historique des constantes enregistrées
+                      </span>
+                      <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                        {vitalsHistoryList.length} relevé(s)
                       </span>
                     </div>
-                    <div className="p-3">
-                      <span className="block text-[11px] text-slate-500">Fréq. Cardiaque</span>
-                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                        {selectedPatient.vitals.heartRate} bpm
-                      </span>
-                    </div>
-                    <div className="p-3">
-                      <span className="block text-[11px] text-slate-500">Température</span>
-                      <span
-                        className={`text-sm font-bold font-mono tabular-nums ${
-                          selectedPatient.vitals.temperature >= 38.0
-                            ? 'text-red-700'
-                            : 'text-slate-900'
-                        }`}
-                      >
-                        {selectedPatient.vitals.temperature.toFixed(1)} °C
-                      </span>
-                    </div>
-                    <div className="p-3">
-                      <span className="block text-[11px] text-slate-500">Saturation O2</span>
-                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                        {selectedPatient.vitals.spo2} %
-                      </span>
-                    </div>
-                    <div className="p-3">
-                      <span className="block text-[11px] text-slate-500">Poids corporel</span>
-                      <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                        {selectedPatient.vitals.weight} kg
-                      </span>
+                    <div className="overflow-x-auto max-h-48 overflow-y-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-slate-50/70 text-[11px] text-slate-500 sticky top-0">
+                          <tr>
+                            <th className="py-1.5 px-3 font-medium">
+                              Date / Heure
+                            </th>
+                            <th className="py-1.5 px-2 font-medium">TA</th>
+                            <th className="py-1.5 px-2 font-medium">Pouls</th>
+                            <th className="py-1.5 px-2 font-medium">Temp.</th>
+                            <th className="py-1.5 px-2 font-medium">SpO2</th>
+                            <th className="py-1.5 px-2 font-medium">Poids</th>
+                            <th className="py-1.5 px-2 font-medium">Agent</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {vitalsHistoryList.map((entry, idx) => (
+                            <tr
+                              key={`${entry.recordedAt}-${idx}`}
+                              className="hover:bg-slate-50"
+                            >
+                              <td className="py-1.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                                {entry.recordedAt}
+                              </td>
+                              <td className="py-1.5 px-2 font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                                {entry.bp}
+                              </td>
+                              <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
+                                {entry.heartRate}
+                              </td>
+                              <td
+                                className={`py-1.5 px-2 font-mono tabular-nums ${
+                                  entry.temperature >= 38
+                                    ? 'text-red-700 font-semibold'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {entry.temperature.toFixed(1)}°C
+                              </td>
+                              <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
+                                {entry.spo2}%
+                              </td>
+                              <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
+                                {entry.weight} kg
+                              </td>
+                              <td className="py-1.5 px-2 text-slate-600 truncate max-w-[140px]">
+                                {entry.recordedBy || '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Clinical Profile & Coverage Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                    <ShieldCheck className="w-4 h-4 text-teal-700" />
-                    Couverture Assurance & Tiers Payant
+              {/* Clinical Profile & Insurance Coverage Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200">
+                <div className="space-y-2 p-3.5 bg-slate-50/70 border border-slate-200 rounded-lg">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                      <ShieldCheck className="w-4 h-4 text-teal-700" />
+                      Couverture Assurance & Tiers Payant
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenChangeInsurance(selectedPatient)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-teal-800 bg-white border border-teal-200 hover:bg-teal-50 rounded-md cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      Changer
+                    </button>
                   </div>
+
                   <p className="text-xs text-slate-700">
-                    Organisme : <strong>{selectedPatient.insuranceProvider}</strong>
+                    Organisme :{' '}
+                    <strong>{selectedPatient.insuranceProvider}</strong>
                   </p>
                   <p className="text-xs text-slate-600 font-mono tabular-nums">
-                    Police N° {selectedPatient.insuranceNumber} · Prise en charge{' '}
-                    <strong>{selectedPatient.coverageRate}%</strong>
+                    Police N° {selectedPatient.insuranceNumber} · Prise en
+                    charge <strong>{selectedPatient.coverageRate}%</strong>
                   </p>
                   <p className="text-xs text-slate-600 pt-1">
                     Contact d’urgence : {selectedPatient.emergencyContactName} (
-                    <span className="font-mono">{selectedPatient.emergencyContactPhone}</span>)
+                    <span className="font-mono">
+                      {selectedPatient.emergencyContactPhone}
+                    </span>
+                    )
                   </p>
+
+                  {selectedPatient.insuranceHistory &&
+                    selectedPatient.insuranceHistory.length > 0 && (
+                      <div className="pt-2 border-t border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowInsuranceHistory((prev) => !prev)
+                          }
+                          className="text-[11px] font-medium text-teal-700 hover:underline cursor-pointer"
+                        >
+                          {showInsuranceHistory
+                            ? 'Masquer l’historique d’assurance'
+                            : `Voir l’historique des changements (${selectedPatient.insuranceHistory.length})`}
+                        </button>
+                        {showInsuranceHistory && (
+                          <div className="mt-2 space-y-1.5 max-h-32 overflow-y-auto">
+                            {selectedPatient.insuranceHistory.map(
+                              (hist, idx) => (
+                                <div
+                                  key={`${hist.date}-${idx}`}
+                                  className="text-[11px] bg-white border border-slate-200 rounded-md p-2 text-slate-600"
+                                >
+                                  <div className="flex justify-between gap-2 font-mono text-[10px] text-slate-500">
+                                    <span>{hist.date}</span>
+                                    <span>{hist.changedBy || '—'}</span>
+                                  </div>
+                                  <div className="mt-0.5 text-slate-800">
+                                    {hist.previousProvider} (
+                                    {hist.previousCoverageRate}%) →{' '}
+                                    <strong>
+                                      {hist.newProvider} (
+                                      {hist.newCoverageRate}%)
+                                    </strong>
+                                  </div>
+                                  {hist.reason && (
+                                    <div className="italic text-slate-500">
+                                      Motif : {hist.reason}
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2 p-3.5 bg-slate-50/70 border border-slate-200 rounded-lg">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                     <Activity className="w-4 h-4 text-amber-600" />
                     Allergies & Terrain Médical
@@ -591,9 +1257,13 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                         <span className="font-semibold text-slate-800">
                           {note.doctor} · {note.specialty}
                         </span>
-                        <span className="font-mono tabular-nums">{note.date}</span>
+                        <span className="font-mono tabular-nums">
+                          {note.date}
+                        </span>
                       </div>
-                      <p className="text-xs text-slate-700 leading-relaxed">{note.summary}</p>
+                      <p className="text-xs text-slate-700 leading-relaxed">
+                        {note.summary}
+                      </p>
                     </div>
                   ))}
                 </div>
@@ -612,6 +1282,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 Création d’un Nouveau Dossier Patient
               </h2>
               <button
+                type="button"
                 onClick={() => setShowNewPatientModal(false)}
                 className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
@@ -652,7 +1323,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                     </label>
                     <select
                       value={newGender}
-                      onChange={(e) => setNewGender(e.target.value as 'F' | 'M')}
+                      onChange={(e) =>
+                        setNewGender(e.target.value as 'F' | 'M')
+                      }
                       className="w-full px-2 py-2 text-xs border border-slate-300 rounded-lg"
                     >
                       <option value="F">Féminin</option>
@@ -666,11 +1339,22 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                     <select
                       value={newBloodGroup}
                       onChange={(e) =>
-                        setNewBloodGroup(e.target.value as Patient['bloodGroup'])
+                        setNewBloodGroup(
+                          e.target.value as Patient['bloodGroup']
+                        )
                       }
                       className="w-full px-2 py-2 text-xs border border-slate-300 rounded-lg font-mono"
                     >
-                      {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
+                      {[
+                        'O+',
+                        'O-',
+                        'A+',
+                        'A-',
+                        'B+',
+                        'B-',
+                        'AB+',
+                        'AB-',
+                      ].map((bg) => (
                         <option key={bg} value={bg}>
                           {bg}
                         </option>
@@ -709,15 +1393,41 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Assurance / Mutuelle
-                  </label>
-                  <input
-                    type="text"
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-medium text-slate-700">
+                      Assurance / Mutuelle
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenInsuranceManager()}
+                      className="text-[11px] font-medium text-teal-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Gérer
+                    </button>
+                  </div>
+                  <select
                     value={newInsurance}
-                    onChange={(e) => setNewInsurance(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                  />
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewInsurance(val);
+                      const found = insuranceProviders.find(
+                        (ins) => ins.name === val
+                      );
+                      if (found) {
+                        setNewCoverageRate(found.defaultCoverageRate);
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  >
+                    {insuranceProviders
+                      .filter((ins) => ins.active || ins.name === newInsurance)
+                      .map((ins) => (
+                        <option key={ins.id} value={ins.name}>
+                          {ins.name} ({ins.defaultCoverageRate}%)
+                        </option>
+                      ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -816,6 +1526,340 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Change Patient Insurance */}
+      {showChangeInsuranceModal && selectedPatient && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Changer l’assurance du patient
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedPatient.fullName} · Actuelle :{' '}
+                  <strong>{selectedPatient.insuranceProvider}</strong> (
+                  {selectedPatient.coverageRate}%)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangeInsuranceModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmChangeInsurance} className="space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Nouvelle assurance / mutuelle *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenInsuranceManager()}
+                    className="text-[11px] font-medium text-teal-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Ajouter / modifier
+                  </button>
+                </div>
+                <select
+                  value={chgProvider}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setChgProvider(val);
+                    const found = insuranceProviders.find(
+                      (ins) => ins.name === val
+                    );
+                    if (found) {
+                      setChgRate(found.defaultCoverageRate);
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {ensureProviderInOptions(chgProvider)
+                    .filter((ins) => ins.active || ins.name === chgProvider)
+                    .map((ins) => (
+                      <option key={ins.id} value={ins.name}>
+                        {ins.name} ({ins.defaultCoverageRate}%)
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    N° Police / Matricule
+                  </label>
+                  <input
+                    type="text"
+                    value={chgNumber}
+                    onChange={(e) => setChgNumber(e.target.value)}
+                    placeholder="Ex: ASCOMA-44821"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Taux de couverture (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={chgRate}
+                    onChange={(e) => setChgRate(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Motif du changement (optionnel)
+                </label>
+                <input
+                  type="text"
+                  value={chgReason}
+                  onChange={(e) => setChgReason(e.target.value)}
+                  placeholder="Ex: Nouvel employeur, renouvellement de contrat..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setShowChangeInsuranceModal(false)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                >
+                  Enregistrer le changement
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Insurance Providers Manager (Add & Edit) */}
+      {showInsuranceManager && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Gestion des Assurances & Mutuelles
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Ajoutez ou modifiez les organismes proposés dans le menu
+                  déroulant du dossier patient.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowInsuranceManager(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {insSavedBanner && (
+              <div className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-lg">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-teal-700" />
+                <span>{insSavedBanner}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleSaveInsuranceProvider}
+              className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold text-slate-900">
+                  {editingProviderId
+                    ? 'Modifier l’assurance sélectionnée'
+                    : 'Ajouter une nouvelle assurance'}
+                </h3>
+                {editingProviderId && (
+                  <button
+                    type="button"
+                    onClick={resetInsuranceForm}
+                    className="text-[11px] font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                  >
+                    + Nouvelle assurance
+                  </button>
+                )}
+              </div>
+
+              {insError && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-1.5 rounded-md">
+                  {insError}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Nom de l’organisme *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={insName}
+                    onChange={(e) => {
+                      setInsName(e.target.value);
+                      setInsError('');
+                    }}
+                    placeholder="Ex: Allianz Santé Côte d’Ivoire"
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Code / Sigle
+                  </label>
+                  <input
+                    type="text"
+                    value={insCode}
+                    onChange={(e) => setInsCode(e.target.value)}
+                    placeholder="Ex: ALZ"
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Taux par défaut (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={insRate}
+                    onChange={(e) => setInsRate(Number(e.target.value))}
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Téléphone
+                  </label>
+                  <input
+                    type="text"
+                    value={insPhone}
+                    onChange={(e) => setInsPhone(e.target.value)}
+                    placeholder="+225 27 ..."
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={insEmail}
+                    onChange={(e) => setInsEmail(e.target.value)}
+                    placeholder="pec@assurance.ci"
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={insActive}
+                    onChange={(e) => setInsActive(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                  />
+                  Proposée dans le menu déroulant (active)
+                </label>
+
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {editingProviderId ? 'Enregistrer la modification' : 'Ajouter'}
+                </button>
+              </div>
+            </form>
+
+            <div className="border border-slate-200 rounded-lg overflow-hidden">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-50 text-[11px] text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="py-2 px-3 font-medium">Assurance</th>
+                    <th className="py-2 px-2 font-medium">Code</th>
+                    <th className="py-2 px-2 font-medium">Taux</th>
+                    <th className="py-2 px-2 font-medium">Statut</th>
+                    <th className="py-2 px-3 text-right font-medium">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {insuranceProviders.map((ins) => (
+                    <tr key={ins.id} className="hover:bg-slate-50">
+                      <td className="py-2 px-3 font-medium text-slate-900">
+                        {ins.name}
+                      </td>
+                      <td className="py-2 px-2 font-mono text-slate-600">
+                        {ins.code || '—'}
+                      </td>
+                      <td className="py-2 px-2 font-mono tabular-nums text-slate-700">
+                        {ins.defaultCoverageRate}%
+                      </td>
+                      <td className="py-2 px-2">
+                        <span
+                          className={`text-[11px] font-medium ${
+                            ins.active ? 'text-teal-700' : 'text-slate-400'
+                          }`}
+                        >
+                          {ins.active ? 'Active' : 'Inactive'}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenInsuranceManager(ins)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-md cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          Modifier
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setShowInsuranceManager(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
           </div>
         </div>
       )}

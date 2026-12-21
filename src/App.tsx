@@ -27,6 +27,7 @@ import {
   DispensationRecord,
   DocumentHeaderConfig,
   GoodsReceipt,
+  InsuranceProvider,
   Invoice,
   ManagedUserAccount,
   ManualStockMovement,
@@ -53,6 +54,7 @@ import {
   INITIAL_DISPENSATIONS,
   INITIAL_DOCUMENT_HEADER_CONFIG,
   INITIAL_GOODS_RECEIPTS,
+  INITIAL_INSURANCE_PROVIDERS,
   INITIAL_INVOICES,
   INITIAL_MEDICATION_CATALOG,
   INITIAL_MEDICATIONS,
@@ -471,6 +473,23 @@ export default function App() {
     return INITIAL_PATIENTS;
   });
 
+  const [insuranceProviders, setInsuranceProviders] = useState<
+    InsuranceProvider[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedIns = JSON.parse(saved).insuranceProviders;
+        if (Array.isArray(parsedIns) && parsedIns.length > 0) {
+          return parsedIns as InsuranceProvider[];
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_INSURANCE_PROVIDERS;
+  });
+
   const [admissions, setAdmissions] = useState<Admission[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -824,6 +843,7 @@ export default function App() {
 
   const buildCurrentStateMap = () => ({
     patients,
+    insuranceProviders,
     admissions,
     appointments,
     invoices,
@@ -886,6 +906,11 @@ export default function App() {
                 ...p,
                 barcode: getPatientBarcode(p),
               }))
+            );
+          }
+          if (Array.isArray(cols.insuranceProviders)) {
+            setInsuranceProviders(
+              cols.insuranceProviders as InsuranceProvider[]
             );
           }
           if (Array.isArray(cols.admissions)) {
@@ -1013,6 +1038,7 @@ export default function App() {
   useEffect(() => {
     const stateMap = {
       patients,
+      insuranceProviders,
       admissions,
       appointments,
       invoices,
@@ -1092,6 +1118,7 @@ export default function App() {
   }, [
     authSession,
     patients,
+    insuranceProviders,
     admissions,
     appointments,
     invoices,
@@ -1317,6 +1344,29 @@ export default function App() {
 
   const handleUpdatePatient = (updated: Patient) => {
     setPatients((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  };
+
+  // Insurance Provider Handlers
+  const handleAddInsuranceProvider = (provider: InsuranceProvider) => {
+    setInsuranceProviders((prev) => [...prev, provider]);
+  };
+
+  const handleUpdateInsuranceProvider = (
+    updated: InsuranceProvider,
+    previousName?: string
+  ) => {
+    setInsuranceProviders((prev) =>
+      prev.map((ins) => (ins.id === updated.id ? updated : ins))
+    );
+    if (previousName && previousName !== updated.name) {
+      setPatients((prev) =>
+        prev.map((p) =>
+          p.insuranceProvider === previousName
+            ? { ...p, insuranceProvider: updated.name }
+            : p
+        )
+      );
+    }
   };
 
   // Admission Handlers
@@ -2755,8 +2805,12 @@ export default function App() {
           {activeTab === 'patients' && allowedNavIds.includes('patients') && (
             <PatientsModule
               patients={patients}
+              insuranceProviders={insuranceProviders}
+              activeUserName={activeUser.fullName}
               onAddPatient={handleAddPatient}
               onUpdatePatient={handleUpdatePatient}
+              onAddInsuranceProvider={handleAddInsuranceProvider}
+              onUpdateInsuranceProvider={handleUpdateInsuranceProvider}
               onNavigateWithPatient={handleNavigateWithPatient}
             />
           )}

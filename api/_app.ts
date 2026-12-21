@@ -196,6 +196,7 @@ function formatSupabaseWriteError(
 const supabase = createSupabaseServerClient();
 const ALLOWED_STATE_COLLECTIONS = new Set<string>([
   'patients',
+  'insuranceProviders',
   'admissions',
   'appointments',
   'invoices',

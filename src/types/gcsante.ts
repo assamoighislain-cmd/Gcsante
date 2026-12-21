@@ -93,12 +93,39 @@ export interface DocumentHeaderConfig {
   logoAcronym: string;
 }
 
+export interface InsuranceProvider {
+  id: string;
+  name: string;
+  code?: string;
+  defaultCoverageRate: number; // 0 to 100
+  phone?: string;
+  email?: string;
+  active: boolean;
+}
+
+export interface InsuranceChangeRecord {
+  date: string;
+  previousProvider: string;
+  newProvider: string;
+  previousCoverageRate: number;
+  newCoverageRate: number;
+  previousNumber: string;
+  newNumber: string;
+  reason?: string;
+  changedBy?: string;
+}
+
 export interface VitalSigns {
   bp: string;
   heartRate: number;
   temperature: number;
   spo2: number;
   weight: number;
+  height?: number; // cm
+  respiratoryRate?: number; // cpm
+  bloodGlucose?: number; // g/L
+  recordedBy?: string;
+  notes?: string;
   recordedAt: string;
 }
 
@@ -117,9 +144,11 @@ export interface Patient {
   insuranceProvider: string;
   insuranceNumber: string;
   coverageRate: number; // 0 to 100
+  insuranceHistory?: InsuranceChangeRecord[];
   allergies: string[];
   chronicConditions: string[];
   vitals: VitalSigns;
+  vitalsHistory?: VitalSigns[];
   lastVisit: string;
   status: 'Actif' | 'Hospitalisé' | 'En consultation';
   clinicalNotes: {

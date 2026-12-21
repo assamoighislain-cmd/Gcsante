@@ -5,6 +5,7 @@ import {
   DispensationRecord,
   DocumentHeaderConfig,
   GoodsReceipt,
+  InsuranceProvider,
   Invoice,
   MedicalCatalogAct,
   MedicationBatch,
@@ -150,6 +151,70 @@ export const INITIAL_DOCUMENT_HEADER_CONFIG: DocumentHeaderConfig = {
   showLogoBadge: true,
   logoAcronym: 'GC',
 };
+
+export const INITIAL_INSURANCE_PROVIDERS: InsuranceProvider[] = [
+  {
+    id: 'INS-01',
+    name: 'MCI Care Santé',
+    code: 'MCI',
+    defaultCoverageRate: 80,
+    phone: '+225 27 20 21 00 11',
+    email: 'pec@mcicare-ci.com',
+    active: true,
+  },
+  {
+    id: 'INS-02',
+    name: 'ASCOMA Assurance',
+    code: 'ASC',
+    defaultCoverageRate: 80,
+    phone: '+225 27 20 33 14 20',
+    email: 'sante@ascoma-ci.com',
+    active: true,
+  },
+  {
+    id: 'INS-03',
+    name: 'CMU (Couverture Maladie Universelle)',
+    code: 'CMU',
+    defaultCoverageRate: 70,
+    phone: '101',
+    email: 'contact@cnam.ci',
+    active: true,
+  },
+  {
+    id: 'INS-04',
+    name: 'NSIA Assurances Santé',
+    code: 'NSIA',
+    defaultCoverageRate: 80,
+    phone: '+225 27 20 20 07 00',
+    email: 'sante@groupensia.com',
+    active: true,
+  },
+  {
+    id: 'INS-05',
+    name: 'MUGEF-CI',
+    code: 'MUGEF',
+    defaultCoverageRate: 70,
+    phone: '+225 27 20 31 55 00',
+    email: 'info@mugef-ci.com',
+    active: true,
+  },
+  {
+    id: 'INS-06',
+    name: 'AXA Assurances Santé',
+    code: 'AXA',
+    defaultCoverageRate: 85,
+    phone: '+225 27 20 20 92 00',
+    email: 'sante@axa.ci',
+    active: true,
+  },
+  {
+    id: 'INS-07',
+    name: 'Sans assurance (Tarif direct)',
+    code: 'CASH',
+    defaultCoverageRate: 0,
+    active: true,
+  },
+];
 
 export const PRACTITIONERS = [
   {
