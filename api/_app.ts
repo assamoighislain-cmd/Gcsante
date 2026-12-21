@@ -477,12 +477,12 @@ const RATE_LIMIT_MAX_ATTEMPTS = 15;
 const loginAttemptsByIp = new Map<string, RateLimitBucket>();
 
 function getEnvAdminEmail(): string {
-  const configured = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const configured = cleanEnvSecret(process.env.ADMIN_EMAIL).toLowerCase();
   return configured && configured.length > 0 ? configured : DEFAULT_ADMIN_EMAIL;
 }
 
 function getEnvAdminPassword(): string | null {
-  const configured = process.env.ADMIN_PASSWORD;
+  const configured = cleanEnvSecret(process.env.ADMIN_PASSWORD);
   return configured && configured.length > 0 ? configured : null;
 }
 
@@ -1017,9 +1017,21 @@ export async function createApiApp(): Promise<Express> {
       return;
     }
 
-    // A) Check Administrator credentials
-    const adminEmail = getEffectiveAdminEmail();
-    if (constantTimeStringMatch(normalizedEmail, adminEmail)) {
+    // Helper to look up a managed user by email in current cache
+    const findManagedUserByEmail = (targetEmail: string): ManagedUserRecord | null => {
+      for (const candidate of managedUsers.values()) {
+        if (constantTimeStringMatch(targetEmail, candidate.email)) {
+          return candidate;
+        }
+      }
+      return null;
+    };
+
+    const verifyAdminLogin = (): { matched: boolean; passOk: boolean; adminEmail: string } => {
+      const currentAdminEmail = getEffectiveAdminEmail();
+      if (!constantTimeStringMatch(normalizedEmail, currentAdminEmail)) {
+        return { matched: false, passOk: false, adminEmail: currentAdminEmail };
+      }
       const passOk =
         envPassword !== null
           ? constantTimeStringMatch(password, envPassword)
@@ -1029,8 +1041,23 @@ export async function createApiApp(): Promise<Express> {
               claimedAdminCredential.salt,
               claimedAdminCredential.hashHex
             );
+      return { matched: true, passOk, adminEmail: currentAdminEmail };
+    };
 
-      if (!passOk) {
+    // A) Check Administrator credentials (with single Supabase refresh if stale)
+    let adminCheck = verifyAdminLogin();
+    if (
+      supabase &&
+      envPassword === null &&
+      (!adminCheck.matched || !adminCheck.passOk) &&
+      !findManagedUserByEmail(normalizedEmail)
+    ) {
+      await hydrateFromSupabase(true);
+      adminCheck = verifyAdminLogin();
+    }
+
+    if (adminCheck.matched) {
+      if (!adminCheck.passOk) {
         res.status(401).json({ error: 'Email ou mot de passe incorrect.' });
         return;
       }
@@ -1038,7 +1065,7 @@ export async function createApiApp(): Promise<Express> {
       clearRateLimit(ip);
       const issued = await issueSessionToken({
         id: 'USR-ADMIN',
-        email: adminEmail,
+        email: adminCheck.adminEmail,
         fullName: 'Administrateur GCsanté',
         role: 'admin',
         userRole: 'admin',
@@ -1054,28 +1081,21 @@ export async function createApiApp(): Promise<Express> {
       return;
     }
 
-    // B) Check Admin-created user accounts (re-sync once from Supabase if not cached)
-    let matchedUser: ManagedUserRecord | null = null;
-    for (const candidate of managedUsers.values()) {
-      if (constantTimeStringMatch(normalizedEmail, candidate.email)) {
-        matchedUser = candidate;
-        break;
-      }
-    }
-    if (!matchedUser && supabase) {
+    // B) Check Admin-created user accounts (re-sync once from Supabase if missing or password changed)
+    let matchedUser = findManagedUserByEmail(normalizedEmail);
+    let userPassOk =
+      matchedUser !== null &&
+      verifyScryptPassword(password, matchedUser.salt, matchedUser.hashHex);
+
+    if ((!matchedUser || !userPassOk) && supabase) {
       await hydrateFromSupabase(true);
-      for (const candidate of managedUsers.values()) {
-        if (constantTimeStringMatch(normalizedEmail, candidate.email)) {
-          matchedUser = candidate;
-          break;
-        }
-      }
+      matchedUser = findManagedUserByEmail(normalizedEmail);
+      userPassOk =
+        matchedUser !== null &&
+        verifyScryptPassword(password, matchedUser.salt, matchedUser.hashHex);
     }
 
-    if (
-      !matchedUser ||
-      !verifyScryptPassword(password, matchedUser.salt, matchedUser.hashHex)
-    ) {
+    if (!matchedUser || !userPassOk) {
       res.status(401).json({ error: 'Email ou mot de passe incorrect.' });
       return;
     }

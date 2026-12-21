@@ -101,8 +101,19 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated }) => {
 
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        if (response.status === 409 && requiresSetup) {
-          setRequiresSetup(false);
+        if (response.status === 409) {
+          fetch('/api/auth/status')
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: AuthStatusResponse | null) => {
+              if (!data) return;
+              setRequiresSetup(Boolean(data.requiresSetup));
+              if (data.defaultAdminEmail) {
+                setEmail(data.defaultAdminEmail);
+              }
+            })
+            .catch(() => {
+              // ignore refresh failure
+            });
         }
         setErrorMessage(
           typeof payload.error === 'string'
