@@ -76,6 +76,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   const [actDropdownOpen, setActDropdownOpen] = useState<boolean>(false);
   const [actActiveIndex, setActActiveIndex] = useState<number>(0);
   const actBoxRef = useRef<HTMLDivElement>(null);
+  const actInputRef = useRef<HTMLInputElement>(null);
   const [actQuantity, setActQuantity] = useState<number>(1);
   const [draftItems, setDraftItems] = useState<InvoiceItem[]>([
     {
@@ -205,15 +206,22 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
     }
   };
 
-  const handleStartNewInvoice = () => {
+  const resetInvoiceFields = () => {
     setInvPatientId('');
     setPatientSearchInput('');
     setPatientDropdownOpen(false);
     setPatientActiveIndex(0);
     setInvDoctor('');
     setDraftItems([]);
+    setSelectedActCode('');
+    setActSearchInput('');
     setActQuantity(1);
     setActDropdownOpen(false);
+    setActActiveIndex(0);
+  };
+
+  const handleStartNewInvoice = () => {
+    resetInvoiceFields();
     setBillingNotice(null);
     invoiceFormRef.current?.scrollIntoView({
       behavior: 'smooth',
@@ -331,7 +339,14 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
         },
       ];
     });
+    setSelectedActCode('');
+    setActSearchInput('');
     setActQuantity(1);
+    setActActiveIndex(0);
+    setActDropdownOpen(true);
+    window.setTimeout(() => {
+      actInputRef.current?.focus();
+    }, 0);
   };
 
   const handleUpdateDraftItemQuantity = (code: string, rawQty: number) => {
@@ -370,12 +385,15 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
     onCreateInvoice(newInvoice);
     setSelectedPendingId(newInvoice.id);
     setAmountReceived(newInvoice.patientPayable);
-    setDraftItems([]);
+    resetInvoiceFields();
     setBillingNotice(
       `Facture N° ${newInvoice.id} (${newInvoice.patientName} — Net à payer : ${formatCFA(
         newInvoice.patientPayable
       )}) émise et transmise au Service Caisse du Bureau d’entrée.`
     );
+    window.setTimeout(() => {
+      patientInputRef.current?.focus();
+    }, 0);
   };
 
   const handleSettleInvoiceAndGenerateReceipt = (e: React.FormEvent) => {
@@ -656,6 +674,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                   <div className="relative w-full min-w-0">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
+                      ref={actInputRef}
                       type="text"
                       value={actSearchInput}
                       onFocus={() => {
@@ -664,6 +683,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                       }}
                       onChange={(e) => {
                         setActSearchInput(e.target.value);
+                        if (selectedActCode) setSelectedActCode('');
                         setActDropdownOpen(true);
                         setActActiveIndex(0);
                       }}
@@ -677,8 +697,10 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                           type="button"
                           onClick={() => {
                             setActSearchInput('');
+                            setSelectedActCode('');
                             setActDropdownOpen(true);
                             setActActiveIndex(0);
+                            actInputRef.current?.focus();
                           }}
                           title="Effacer la recherche"
                           className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
@@ -785,8 +807,9 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
                   <button
                     type="button"
+                    disabled={!selectedActCode}
                     onClick={handleAddActToDraft}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <FilePlus className="w-3.5 h-3.5" />
                     Ajouter l’acte
