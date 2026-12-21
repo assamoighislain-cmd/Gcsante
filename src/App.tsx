@@ -1362,6 +1362,23 @@ export default function App() {
     handleNavigate(tab);
   };
 
+  const handleOpenCashierForPatient = (
+    module: 'billing_cashier' | 'pharmacy',
+    subTab: 'facturation' | 'caisse',
+    patientId: string
+  ) => {
+    if (!allowedNavIds.includes(module)) return;
+    setPreselectedPatientId(patientId);
+    if (module === 'billing_cashier') {
+      setBureauEntreeSubTab(subTab);
+      setBureauEntreeMenuOpen(true);
+    } else {
+      setPharmacySubTab(subTab);
+      setPharmacyMenuOpen(true);
+    }
+    setActiveTab(module);
+  };
+
   // Patient Handlers
   const handleAddPatient = (newPatient: Patient) => {
     setPatients((prev) => [newPatient, ...prev]);
@@ -2963,12 +2980,15 @@ export default function App() {
                 admissions={admissions}
                 patients={patients}
                 practitioners={practitioners}
+                invoices={invoices}
+                pharmacyInvoices={pharmacyInvoices}
                 documentHeaderConfig={documentHeaderConfig}
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onAddAdmission={handleAddAdmission}
                 onUpdateAdmission={handleUpdateAdmission}
                 onUpdateAdmissionStatus={handleUpdateAdmissionStatus}
+                onOpenCashier={handleOpenCashierForPatient}
               />
             )}
 

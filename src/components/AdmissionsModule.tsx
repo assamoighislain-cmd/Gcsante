@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BedDouble,
   Calendar,
   CheckCircle2,
   Clock,
+  CreditCard,
   Edit3,
   FileText,
   Layers,
+  Pill,
   Plus,
   Printer,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -18,15 +23,20 @@ import {
   AdmissionDepartment,
   AdmissionServiceStay,
   DocumentHeaderConfig,
+  Invoice,
   Patient,
+  PharmacyInvoice,
   Practitioner,
 } from '../types/gcsante';
+import { formatCFA } from '../data/initialData';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 
 interface AdmissionsModuleProps {
   admissions: Admission[];
   patients: Patient[];
   practitioners: Practitioner[];
+  invoices: Invoice[];
+  pharmacyInvoices: PharmacyInvoice[];
   documentHeaderConfig: DocumentHeaderConfig;
   preselectedPatientId?: string | null;
   onClearPreselectedPatient?: () => void;
@@ -37,6 +47,74 @@ interface AdmissionsModuleProps {
     status: Admission['status'],
     dischargeDateTime?: string
   ) => void;
+  onOpenCashier?: (
+    module: 'billing_cashier' | 'pharmacy',
+    subTab: 'facturation' | 'caisse',
+    patientId: string
+  ) => void;
+}
+
+interface PatientFinancialClearance {
+  unpaidMedicalInvoices: Invoice[];
+  unpaidPharmacyInvoices: PharmacyInvoice[];
+  draftPharmacyInvoices: PharmacyInvoice[];
+  medicalDueTotal: number;
+  pharmacyDueTotal: number;
+  draftPharmacyTotal: number;
+  totalDue: number;
+  hasBlockingDebt: boolean;
+  hasDrafts: boolean;
+  isClear: boolean;
+}
+
+function getPatientFinancialClearance(
+  patientId: string,
+  invoices: Invoice[],
+  pharmacyInvoices: PharmacyInvoice[]
+): PatientFinancialClearance {
+  const unpaidMedicalInvoices = invoices.filter(
+    (inv) => inv.patientId === patientId && inv.status === 'En attente caisse'
+  );
+  const unpaidPharmacyInvoices = pharmacyInvoices.filter(
+    (inv) =>
+      inv.patientId === patientId &&
+      inv.status === 'En attente Caisse Pharmacie'
+  );
+  const draftPharmacyInvoices = pharmacyInvoices.filter(
+    (inv) => inv.patientId === patientId && inv.status === 'Non validée'
+  );
+
+  const medicalDueTotal = unpaidMedicalInvoices.reduce(
+    (sum, inv) => sum + (Number(inv.patientPayable) || 0),
+    0
+  );
+  const pharmacyDueTotal = unpaidPharmacyInvoices.reduce(
+    (sum, inv) => sum + (Number(inv.patientPayable) || 0),
+    0
+  );
+  const draftPharmacyTotal = draftPharmacyInvoices.reduce(
+    (sum, inv) => sum + (Number(inv.patientPayable) || 0),
+    0
+  );
+  const totalDue = medicalDueTotal + pharmacyDueTotal;
+  const hasBlockingDebt =
+    totalDue > 0 ||
+    unpaidMedicalInvoices.length > 0 ||
+    unpaidPharmacyInvoices.length > 0;
+  const hasDrafts = draftPharmacyInvoices.length > 0;
+
+  return {
+    unpaidMedicalInvoices,
+    unpaidPharmacyInvoices,
+    draftPharmacyInvoices,
+    medicalDueTotal,
+    pharmacyDueTotal,
+    draftPharmacyTotal,
+    totalDue,
+    hasBlockingDebt,
+    hasDrafts,
+    isClear: !hasBlockingDebt && !hasDrafts,
+  };
 }
 
 const ADMISSION_DEPARTMENTS: AdmissionDepartment[] = [
@@ -248,12 +326,15 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   admissions,
   patients,
   practitioners,
+  invoices,
+  pharmacyInvoices,
   documentHeaderConfig,
   preselectedPatientId,
   onClearPreselectedPatient,
   onAddAdmission,
   onUpdateAdmission,
   onUpdateAdmissionStatus,
+  onOpenCashier,
 }) => {
   const activePractitioners = practitioners.filter((p) => p.active !== false);
   const defaultDoctorName =
@@ -377,6 +458,19 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
     return matchesSearch && matchesStatus;
   });
 
+  const clearanceByPatientId = useMemo(() => {
+    const map = new Map<string, PatientFinancialClearance>();
+    for (const adm of admissions) {
+      if (!map.has(adm.patientId)) {
+        map.set(
+          adm.patientId,
+          getPatientFinancialClearance(adm.patientId, invoices, pharmacyInvoices)
+        );
+      }
+    }
+    return map;
+  }, [admissions, invoices, pharmacyInvoices]);
+
   const selectedAdmission =
     admissions.find((a) => a.id === selectedAdmissionId) ||
     filteredAdmissions[0] ||
@@ -385,6 +479,15 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   const selectedSummary = selectedAdmission
     ? summariesById.get(selectedAdmission.id) ||
       getAdmissionSummary(selectedAdmission)
+    : null;
+
+  const selectedClearance = selectedAdmission
+    ? clearanceByPatientId.get(selectedAdmission.patientId) ||
+      getPatientFinancialClearance(
+        selectedAdmission.patientId,
+        invoices,
+        pharmacyInvoices
+      )
     : null;
 
   const handlePrintAdmissionSheet = () => {
@@ -634,6 +737,21 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
     }
 
     const synced = syncAdmissionFromStays(selectedAdmission, nextStays);
+    if (
+      synced.status === 'Sortie validée' &&
+      selectedClearance &&
+      !selectedClearance.isClear
+    ) {
+      setStayFormError(
+        selectedClearance.hasBlockingDebt
+          ? `Sortie bloquée : ce patient doit encore ${formatCFA(
+              selectedClearance.totalDue
+            )} (factures en attente caisse). Réglez les factures avant de clôturer le dernier service.`
+          : `Sortie bloquée : ${selectedClearance.draftPharmacyInvoices.length} facture(s) pharmacie non validée(s) doivent être vérifiées (payées ou annulées) avant la sortie.`
+      );
+      return;
+    }
+
     onUpdateAdmission(synced);
     setShowStayModal(false);
     showTempFeedback(
@@ -663,7 +781,17 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
 
   const handleConfirmDischarge = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedAdmission || !selectedSummary) return;
+    if (!selectedAdmission || !selectedSummary || !selectedClearance) return;
+    if (!selectedClearance.isClear) {
+      setDischargeError(
+        selectedClearance.hasBlockingDebt
+          ? `Impossible de valider la sortie : solde impayé de ${formatCFA(
+              selectedClearance.totalDue
+            )}.`
+          : `Impossible de valider la sortie : ${selectedClearance.draftPharmacyInvoices.length} facture(s) pharmacie non validée(s) en attente.`
+      );
+      return;
+    }
     if (!dischargeDateInput) {
       setDischargeError('Veuillez saisir la date de sortie.');
       return;
@@ -898,11 +1026,35 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                         </span>
                       </div>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right space-y-1">
                       <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-teal-50 border border-teal-200 text-teal-900 font-semibold font-sans">
                         <Clock className="w-3 h-3" />
                         {formatDayLabel(summary.totalDays)}
                       </span>
+                      {adm.status === 'En cours' &&
+                        (() => {
+                          const clr = clearanceByPatientId.get(adm.patientId);
+                          if (!clr) return null;
+                          if (clr.hasBlockingDebt) {
+                            return (
+                              <div className="text-[10px] font-sans font-semibold text-rose-700">
+                                Dû : {formatCFA(clr.totalDue)}
+                              </div>
+                            );
+                          }
+                          if (clr.hasDrafts) {
+                            return (
+                              <div className="text-[10px] font-sans font-semibold text-amber-700">
+                                Brouillon pharma
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="text-[10px] font-sans font-medium text-emerald-700">
+                              Solde : 0 FCFA
+                            </div>
+                          );
+                        })()}
                     </div>
                   </div>
                 </button>
@@ -944,9 +1096,17 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                     <button
                       type="button"
                       onClick={openDischargeModal}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                        selectedClearance && !selectedClearance.isClear
+                          ? 'text-rose-800 bg-rose-50 border-rose-200 hover:bg-rose-100'
+                          : 'text-emerald-800 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                      }`}
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {selectedClearance && !selectedClearance.isClear ? (
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
                       Valider la sortie
                     </button>
                   )}
@@ -960,6 +1120,116 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Financial clearance status bar (before discharge) */}
+              {selectedAdmission.status === 'En cours' && selectedClearance && (
+                <div
+                  className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs print:hidden ${
+                    selectedClearance.hasBlockingDebt
+                      ? 'bg-rose-50 border-rose-200 text-rose-950'
+                      : selectedClearance.hasDrafts
+                      ? 'bg-amber-50 border-amber-200 text-amber-950'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    {selectedClearance.hasBlockingDebt ? (
+                      <ShieldAlert className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                    ) : selectedClearance.hasDrafts ? (
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    ) : (
+                      <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    )}
+                    <div className="space-y-0.5">
+                      {selectedClearance.hasBlockingDebt ? (
+                        <>
+                          <span className="font-bold block">
+                            Sortie bloquée — Solde impayé :{' '}
+                            {formatCFA(selectedClearance.totalDue)}
+                          </span>
+                          <span className="text-[11px] text-rose-900 block">
+                            {selectedClearance.unpaidMedicalInvoices.length > 0 &&
+                              `Bureau d’entrée : ${
+                                selectedClearance.unpaidMedicalInvoices.length
+                              } facture(s) (${formatCFA(
+                                selectedClearance.medicalDueTotal
+                              )})`}
+                            {selectedClearance.unpaidMedicalInvoices.length > 0 &&
+                              selectedClearance.unpaidPharmacyInvoices.length > 0 &&
+                              ' · '}
+                            {selectedClearance.unpaidPharmacyInvoices.length > 0 &&
+                              `Pharmacie : ${
+                                selectedClearance.unpaidPharmacyInvoices.length
+                              } facture(s) (${formatCFA(
+                                selectedClearance.pharmacyDueTotal
+                              )})`}
+                            {selectedClearance.draftPharmacyInvoices.length > 0 &&
+                              ` · ${selectedClearance.draftPharmacyInvoices.length} facture(s) pharmacie non validée(s)`}
+                          </span>
+                        </>
+                      ) : selectedClearance.hasDrafts ? (
+                        <>
+                          <span className="font-bold block">
+                            Vérification requise avant sortie —{' '}
+                            {selectedClearance.draftPharmacyInvoices.length}{' '}
+                            facture(s) pharmacie non validée(s) (
+                            {formatCFA(selectedClearance.draftPharmacyTotal)})
+                          </span>
+                          <span className="text-[11px] text-amber-900 block">
+                            Veuillez valider/encaisser ou annuler ce brouillon pharmacie avant d’autoriser la sortie.
+                          </span>
+                        </>
+                      ) : (
+                        <span className="font-semibold block">
+                          Solde réglé (0 FCFA dû) — Aucune facture en attente en caisse ni à la pharmacie. Sortie autorisée.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {onOpenCashier && !selectedClearance.isClear && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {selectedClearance.unpaidMedicalInvoices.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenCashier(
+                              'billing_cashier',
+                              'caisse',
+                              selectedAdmission.patientId
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 rounded-md cursor-pointer"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          Caisse Actes
+                        </button>
+                      )}
+                      {(selectedClearance.unpaidPharmacyInvoices.length > 0 ||
+                        selectedClearance.draftPharmacyInvoices.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenCashier(
+                              'pharmacy',
+                              selectedClearance.unpaidPharmacyInvoices.length > 0
+                                ? 'caisse'
+                                : 'facturation',
+                              selectedAdmission.patientId
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 rounded-md cursor-pointer"
+                        >
+                          <Pill className="w-3.5 h-3.5" />
+                          {selectedClearance.unpaidPharmacyInvoices.length > 0
+                            ? 'Caisse Pharmacie'
+                            : 'Facturation Pharmacie'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Official Printable Document Container (#printable-document) */}
               <div
@@ -1937,109 +2207,288 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
       )}
 
       {/* Modal: Validate Discharge Date & Time */}
-      {showDischargeModal && selectedAdmission && selectedSummary && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 print:hidden">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Valider la sortie — {selectedAdmission.id}
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  Clôture les services en cours et fige le nombre total de jours.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowDischargeModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmDischarge} className="space-y-4">
-              {dischargeError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800">
-                  {dischargeError}
-                </div>
-              )}
-
-              <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+      {showDischargeModal &&
+        selectedAdmission &&
+        selectedSummary &&
+        selectedClearance && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 print:hidden">
+            <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200">
                 <div>
-                  Patient :{' '}
-                  <strong className="text-slate-900">
-                    {selectedAdmission.patientName}
-                  </strong>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Valider la sortie — {selectedAdmission.id}
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Vérification préalable du solde patient (Bureau d’entrée & Pharmacie).
+                  </p>
                 </div>
-                <div>
-                  Entrée globale :{' '}
-                  <strong className="font-mono text-slate-900">
-                    {selectedSummary.entryDate} {selectedSummary.entryTime}
-                  </strong>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Date de sortie *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={dischargeDateInput}
-                    onChange={(e) => setDischargeDateInput(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Heure de sortie
-                  </label>
-                  <input
-                    type="time"
-                    value={dischargeTimeInput}
-                    onChange={(e) => setDischargeTimeInput(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-xs text-emerald-900">
-                <span>Nombre total de jours à la sortie :</span>
-                <strong>
-                  {dischargeDateInput &&
-                  dischargeDateInput >= selectedSummary.entryDate
-                    ? formatDayLabel(
-                        diffCalendarDays(
-                          selectedSummary.entryDate,
-                          dischargeDateInput
-                        )
-                      )
-                    : 'Date invalide'}
-                </strong>
-              </div>
-
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowDischargeModal(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
-                >
-                  Confirmer la sortie
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleConfirmDischarge} className="space-y-4">
+                {dischargeError && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800">
+                    {dischargeError}
+                  </div>
+                )}
+
+                <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+                  <div>
+                    Patient :{' '}
+                    <strong className="text-slate-900">
+                      {selectedAdmission.patientName} ({selectedAdmission.patientId})
+                    </strong>
+                  </div>
+                  <div>
+                    Entrée globale :{' '}
+                    <strong className="font-mono text-slate-900">
+                      {selectedSummary.entryDate} {selectedSummary.entryTime}
+                    </strong>
+                  </div>
+                </div>
+
+                {/* Financial Verification Block */}
+                {selectedClearance.isClear ? (
+                  <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-start gap-2.5 text-xs text-emerald-950">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold block">
+                        Situation financière régularisée — 0 FCFA dû
+                      </span>
+                      <span className="text-[11px] text-emerald-800">
+                        Toutes les factures d’actes médicaux et de pharmacie de ce patient sont réglées. La sortie peut être validée.
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-lg space-y-3 text-xs text-rose-950">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldAlert className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold block">
+                          {selectedClearance.hasBlockingDebt
+                            ? `Sortie bloquée : le patient doit ${formatCFA(
+                                selectedClearance.totalDue
+                              )}`
+                            : 'Sortie bloquée : facture(s) pharmacie non validée(s)'}
+                        </span>
+                        <span className="text-[11px] text-rose-900">
+                          Veuillez solder ou annuler les factures ci-dessous avant de valider la sortie.
+                        </span>
+                      </div>
+                    </div>
+
+                    {selectedClearance.unpaidMedicalInvoices.length > 0 && (
+                      <div className="bg-white border border-rose-200 rounded-md p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between font-semibold text-[11px] text-rose-900">
+                          <span>
+                            Bureau d’entrée — En attente caisse (
+                            {selectedClearance.unpaidMedicalInvoices.length})
+                          </span>
+                          <span className="font-mono">
+                            {formatCFA(selectedClearance.medicalDueTotal)}
+                          </span>
+                        </div>
+                        <ul className="divide-y divide-rose-100 text-[11px]">
+                          {selectedClearance.unpaidMedicalInvoices.map((inv) => (
+                            <li
+                              key={inv.id}
+                              className="py-1 flex items-center justify-between gap-2"
+                            >
+                              <span className="font-mono text-slate-700">
+                                {inv.id} · {inv.createdAt.slice(0, 10)}
+                              </span>
+                              <span className="font-mono font-semibold text-rose-800">
+                                {formatCFA(inv.patientPayable)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {onOpenCashier && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowDischargeModal(false);
+                              onOpenCashier(
+                                'billing_cashier',
+                                'caisse',
+                                selectedAdmission.patientId
+                              );
+                            }}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 hover:underline cursor-pointer"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            Ouvrir la Caisse Bureau d’entrée →
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {selectedClearance.unpaidPharmacyInvoices.length > 0 && (
+                      <div className="bg-white border border-rose-200 rounded-md p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between font-semibold text-[11px] text-rose-900">
+                          <span>
+                            Pharmacie — En attente caisse (
+                            {selectedClearance.unpaidPharmacyInvoices.length})
+                          </span>
+                          <span className="font-mono">
+                            {formatCFA(selectedClearance.pharmacyDueTotal)}
+                          </span>
+                        </div>
+                        <ul className="divide-y divide-rose-100 text-[11px]">
+                          {selectedClearance.unpaidPharmacyInvoices.map((inv) => (
+                            <li
+                              key={inv.id}
+                              className="py-1 flex items-center justify-between gap-2"
+                            >
+                              <span className="font-mono text-slate-700">
+                                {inv.id} · {inv.createdAt.slice(0, 10)}
+                              </span>
+                              <span className="font-mono font-semibold text-rose-800">
+                                {formatCFA(inv.patientPayable)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {onOpenCashier && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowDischargeModal(false);
+                              onOpenCashier(
+                                'pharmacy',
+                                'caisse',
+                                selectedAdmission.patientId
+                              );
+                            }}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 hover:underline cursor-pointer"
+                          >
+                            <Pill className="w-3.5 h-3.5" />
+                            Ouvrir la Caisse Pharmacie →
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {selectedClearance.draftPharmacyInvoices.length > 0 && (
+                      <div className="bg-white border border-amber-200 rounded-md p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between font-semibold text-[11px] text-amber-900">
+                          <span>
+                            Pharmacie — Non validées / brouillons (
+                            {selectedClearance.draftPharmacyInvoices.length})
+                          </span>
+                          <span className="font-mono">
+                            {formatCFA(selectedClearance.draftPharmacyTotal)}
+                          </span>
+                        </div>
+                        <ul className="divide-y divide-amber-100 text-[11px]">
+                          {selectedClearance.draftPharmacyInvoices.map((inv) => (
+                            <li
+                              key={inv.id}
+                              className="py-1 flex items-center justify-between gap-2"
+                            >
+                              <span className="font-mono text-slate-700">
+                                {inv.id} · {inv.createdAt.slice(0, 10)}
+                              </span>
+                              <span className="font-mono font-semibold text-amber-800">
+                                {formatCFA(inv.patientPayable)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {onOpenCashier && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowDischargeModal(false);
+                              onOpenCashier(
+                                'pharmacy',
+                                'facturation',
+                                selectedAdmission.patientId
+                              );
+                            }}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 hover:underline cursor-pointer"
+                          >
+                            <Pill className="w-3.5 h-3.5" />
+                            Ouvrir Facturation Pharmacie →
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Date de sortie *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      disabled={!selectedClearance.isClear}
+                      value={dischargeDateInput}
+                      onChange={(e) => setDischargeDateInput(e.target.value)}
+                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Heure de sortie
+                    </label>
+                    <input
+                      type="time"
+                      disabled={!selectedClearance.isClear}
+                      value={dischargeTimeInput}
+                      onChange={(e) => setDischargeTimeInput(e.target.value)}
+                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-xs text-emerald-900">
+                  <span>Nombre total de jours à la sortie :</span>
+                  <strong>
+                    {dischargeDateInput &&
+                    dischargeDateInput >= selectedSummary.entryDate
+                      ? formatDayLabel(
+                          diffCalendarDays(
+                            selectedSummary.entryDate,
+                            dischargeDateInput
+                          )
+                        )
+                      : 'Date invalide'}
+                  </strong>
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowDischargeModal(false)}
+                    className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!selectedClearance.isClear}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
+                  >
+                    {selectedClearance.isClear
+                      ? 'Confirmer la sortie'
+                      : 'Sortie bloquée (solde dû)'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        )}
     </div>
   );
 };
