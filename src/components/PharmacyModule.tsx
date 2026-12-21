@@ -26,6 +26,7 @@ import {
   Search,
   SlidersHorizontal,
   Stethoscope,
+  Tag,
   Trash2,
   UserCheck,
   Warehouse,
@@ -71,6 +72,7 @@ import { PharmacyMovementJournalView } from './PharmacyMovementJournalView';
 import { PharmacySalesSummaryView } from './PharmacySalesSummaryView';
 import { PharmacyStockExcelImportModal } from './PharmacyStockExcelImportModal';
 import { PharmacyPatientBarcodeModal } from './PharmacyPatientBarcodeModal';
+import { PharmacyPriceTypesView } from './PharmacyPriceTypesView';
 import { StockExcelImportPayload } from '../utils/pharmacyExcelImport';
 
 interface PharmacyModuleProps {
@@ -2042,6 +2044,19 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               </p>
             </>
           )}
+          {activeSubTab === 'types_prix' && (
+            <>
+              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
+                Pharmacie · Grille Tarifaire
+              </span>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
+                Types de prix de vente
+              </h1>
+              <p className="text-sm text-slate-600 mt-1">
+                Consultez et configurez un ou plusieurs tarifs par médicament (Prix Public, Assuré, Mutualiste, Urgences, Social).
+              </p>
+            </>
+          )}
           {activeSubTab === 'lieux_stockage' && (
             <>
               <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
@@ -3251,11 +3266,12 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                 const activeMed = selectedMedId
                   ? validDispensableMeds.find((m) => m.id === selectedMedId)
                   : undefined;
-                if (!activeMed) return null;
-                const tiers = getCatalogPriceTiers(
-                  findCatalogForBatch(activeMed),
-                  activeMed.unitPrice
-                );
+                const tiers = activeMed
+                  ? getCatalogPriceTiers(
+                      findCatalogForBatch(activeMed),
+                      activeMed.unitPrice
+                    )
+                  : [];
                 return (
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-0.5">
                     <label
@@ -3266,16 +3282,23 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                     </label>
                     <select
                       id="pharmacy-price-tier"
-                      value={selectedPriceTierId}
+                      disabled={!activeMed}
+                      value={activeMed ? selectedPriceTierId : ''}
                       onChange={(e) => setSelectedPriceTierId(e.target.value)}
-                      className="flex-1 min-w-0 px-3 py-1.5 text-xs bg-white border border-teal-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                      className="flex-1 min-w-0 px-3 py-1.5 text-xs bg-white border border-teal-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-400"
                     >
-                      {tiers.map((tier) => (
-                        <option key={tier.id} value={tier.id}>
-                          {tier.label} — {formatCFA(tier.unitPrice)}
-                          {tier.isDefault ? ' (Par défaut)' : ''}
+                      {!activeMed ? (
+                        <option value="">
+                          Sélectionnez d’abord un médicament pour choisir le tarif
                         </option>
-                      ))}
+                      ) : (
+                        tiers.map((tier) => (
+                          <option key={tier.id} value={tier.id}>
+                            {tier.label} — {formatCFA(tier.unitPrice)}
+                            {tier.isDefault ? ' (Par défaut)' : ''}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                 );
@@ -4539,7 +4562,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative w-64">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -4550,6 +4573,14 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                   className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
                 />
               </div>
+              <button
+                type="button"
+                onClick={() => onChangeSubTab('types_prix')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Tag className="w-3.5 h-3.5" />
+                Types de prix
+              </button>
               <button
                 type="button"
                 onClick={() => setShowCreateMedicationModal(true)}
@@ -4586,7 +4617,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                   <th className="py-3 px-4">Fournisseurs & Prix d’achat</th>
                   <th className="py-3 px-4">Répartition par Lieu de Stockage</th>
                   <th className="py-3 px-4 text-right">Stock Consolidé</th>
-                  <th className="py-3 px-4 text-right">Prix Vente (Tarifs)</th>
+                  <th className="py-3 px-4 text-right">Types de prix de vente</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -4762,6 +4793,16 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {activeSubTab === 'types_prix' && (
+        <PharmacyPriceTypesView
+          medicationCatalog={medicationCatalog}
+          medications={medications}
+          visibleStorageLocationNames={visibleStorageLocationNames}
+          priceTypeSuggestions={PRICE_TYPE_SUGGESTIONS}
+          onUpdateCatalogMedication={onUpdateCatalogMedication}
+        />
       )}
 
       {/* ==========================================================================

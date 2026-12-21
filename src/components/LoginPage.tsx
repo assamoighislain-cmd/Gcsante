@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { AuthenticatedSession } from '../types/gcsante';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginPageProps {
   onAuthenticated: (session: AuthenticatedSession) => void;
@@ -369,6 +370,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated }) => {
                     : 'Authentification vérifiée côté serveur avec session protégée en mémoire.'}
                 </span>
               </div>
+
+              <PWAInstallButton variant="login" />
             </>
           )}
         </div>

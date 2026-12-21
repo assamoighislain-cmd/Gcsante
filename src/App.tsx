@@ -87,6 +87,8 @@ import { MessagingModule } from './components/MessagingModule';
 import { UsersManagementModule } from './components/UsersManagementModule';
 import { DoctorsManagementModule } from './components/DoctorsManagementModule';
 import { SettingsModule } from './components/SettingsModule';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   applyPrintLayoutRules,
   resolveDocumentLayout,
@@ -233,6 +235,11 @@ const PHARMACY_SUB_ITEMS: {
     id: 'liste_medicaments',
     label: 'Liste médicaments',
     breadcrumb: 'Catalogue & Création de Médicaments',
+  },
+  {
+    id: 'types_prix',
+    label: 'Types de prix',
+    breadcrumb: 'Grille Tarifaire & Types de Prix de Vente',
   },
   {
     id: 'lieux_stockage',
@@ -1222,7 +1229,8 @@ export default function App() {
       sub.id === 'journal_mouvements' ||
       sub.id === 'synthese_ventes' ||
       sub.id === 'etat_stock' ||
-      sub.id === 'liste_medicaments'
+      sub.id === 'liste_medicaments' ||
+      sub.id === 'types_prix'
     );
   });
 
@@ -2396,7 +2404,12 @@ export default function App() {
 
   // Opening Gate: Require authentication before rendering the application workspace
   if (!authSession) {
-    return <LoginPage onAuthenticated={handleAuthenticated} />;
+    return (
+      <>
+        <OfflineIndicator />
+        <LoginPage onAuthenticated={handleAuthenticated} />
+      </>
+    );
   }
 
   return (
@@ -2615,6 +2628,8 @@ export default function App() {
             </p>
           </div>
 
+          <PWAInstallButton variant="sidebar" />
+
           {isAdmin ? (
             <div className="grid grid-cols-2 gap-1.5">
               <button
@@ -2824,6 +2839,7 @@ export default function App() {
                   {authSession.user.email}
                 </p>
               </div>
+              <PWAInstallButton variant="sidebar" />
               <button
                 type="button"
                 onClick={handleLogout}
@@ -2935,6 +2951,8 @@ export default function App() {
                 <span>Utilisateurs</span>
               </button>
             )}
+
+            <PWAInstallButton variant="header" />
 
             <button
               type="button"
@@ -3104,6 +3122,7 @@ export default function App() {
           )}
         </main>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }

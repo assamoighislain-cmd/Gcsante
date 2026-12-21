@@ -31,6 +31,7 @@ export type PharmacySubTab =
   | 'synthese_ventes'
   | 'etat_stock'
   | 'liste_medicaments'
+  | 'types_prix'
   | 'lieux_stockage';
 
 export interface ManagedUserAccount {
