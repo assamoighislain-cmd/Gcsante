@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Banknote,
   CheckCircle2,
+  ChevronDown,
   FilePlus,
+  Plus,
   Printer,
   Receipt as ReceiptIcon,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   ActiveUserProfile,
@@ -52,13 +55,27 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   const activePractitioners = practitioners.filter((p) => p.active !== false);
 
   // New invoice builder state (Service Facturation - Bureau d'entrée)
+  const formatPatientDisplay = (p: Patient) => `${p.fullName} (${p.id})`;
   const [invPatientId, setInvPatientId] = useState<string>(patients[0]?.id || '');
-  const [invDoctor, setInvDoctor] = useState<string>(
-    () => activePractitioners[0]?.name || practitioners[0]?.name || ''
+  const [patientSearchInput, setPatientSearchInput] = useState<string>(() =>
+    patients[0] ? formatPatientDisplay(patients[0]) : ''
   );
+  const [patientDropdownOpen, setPatientDropdownOpen] = useState<boolean>(false);
+  const [patientActiveIndex, setPatientActiveIndex] = useState<number>(0);
+  const patientBoxRef = useRef<HTMLDivElement>(null);
+  const patientInputRef = useRef<HTMLInputElement>(null);
+  const invoiceFormRef = useRef<HTMLDivElement>(null);
+
+  const [invDoctor, setInvDoctor] = useState<string>('');
   const [selectedActCode, setSelectedActCode] = useState<string>(
     MEDICAL_CATALOG_ACTS[0].code
   );
+  const [actSearchInput, setActSearchInput] = useState<string>(
+    `[${MEDICAL_CATALOG_ACTS[0].code}] ${MEDICAL_CATALOG_ACTS[0].label}`
+  );
+  const [actDropdownOpen, setActDropdownOpen] = useState<boolean>(false);
+  const [actActiveIndex, setActActiveIndex] = useState<number>(0);
+  const actBoxRef = useRef<HTMLDivElement>(null);
   const [actQuantity, setActQuantity] = useState<number>(1);
   const [draftItems, setDraftItems] = useState<InvoiceItem[]>([
     {
@@ -100,12 +117,167 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
   useEffect(() => {
     if (preselectedPatientId) {
-      setInvPatientId(preselectedPatientId);
+      if (activeSubTab === 'caisse') {
+        setCashierSearchQuery(preselectedPatientId);
+      } else {
+        setInvPatientId(preselectedPatientId);
+        const found = patients.find((p) => p.id === preselectedPatientId);
+        if (found) {
+          setPatientSearchInput(`${found.fullName} (${found.id})`);
+        }
+      }
       if (onClearPreselectedPatient) {
         onClearPreselectedPatient();
       }
     }
-  }, [preselectedPatientId, onClearPreselectedPatient]);
+  }, [preselectedPatientId, activeSubTab, onClearPreselectedPatient, patients]);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        actBoxRef.current &&
+        !actBoxRef.current.contains(event.target as Node)
+      ) {
+        setActDropdownOpen(false);
+      }
+      if (
+        patientBoxRef.current &&
+        !patientBoxRef.current.contains(event.target as Node)
+      ) {
+        setPatientDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const filteredPatients = useMemo(() => {
+    const q = patientSearchInput.trim().toLowerCase();
+    const selectedPat = patients.find((p) => p.id === invPatientId);
+    const selectedDisplay = selectedPat
+      ? `${selectedPat.fullName} (${selectedPat.id})`.toLowerCase()
+      : '';
+    if (!q || q === selectedDisplay) return patients;
+    return patients.filter(
+      (p) =>
+        p.fullName.toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q) ||
+        (p.phone || '').toLowerCase().includes(q) ||
+        (p.insuranceProvider || '').toLowerCase().includes(q) ||
+        (p.insuranceNumber || '').toLowerCase().includes(q)
+    );
+  }, [patientSearchInput, patients, invPatientId]);
+
+  const handleSelectPatient = (patient: Patient) => {
+    setInvPatientId(patient.id);
+    setPatientSearchInput(formatPatientDisplay(patient));
+    setPatientDropdownOpen(false);
+    setPatientActiveIndex(0);
+  };
+
+  const handlePatientInputKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    if (!patientDropdownOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      setPatientDropdownOpen(true);
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setPatientActiveIndex((prev) =>
+        filteredPatients.length === 0 ? 0 : (prev + 1) % filteredPatients.length
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setPatientActiveIndex((prev) =>
+        filteredPatients.length === 0
+          ? 0
+          : (prev - 1 + filteredPatients.length) % filteredPatients.length
+      );
+    } else if (e.key === 'Enter' && patientDropdownOpen) {
+      const target = filteredPatients[patientActiveIndex];
+      if (target) {
+        e.preventDefault();
+        handleSelectPatient(target);
+      }
+    } else if (e.key === 'Escape') {
+      setPatientDropdownOpen(false);
+    }
+  };
+
+  const handleStartNewInvoice = () => {
+    setInvPatientId('');
+    setPatientSearchInput('');
+    setPatientDropdownOpen(false);
+    setPatientActiveIndex(0);
+    setInvDoctor('');
+    setDraftItems([]);
+    setActQuantity(1);
+    setActDropdownOpen(false);
+    setBillingNotice(null);
+    invoiceFormRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+    window.setTimeout(() => {
+      patientInputRef.current?.focus();
+    }, 120);
+  };
+
+  const filteredCatalogActs = useMemo(() => {
+    const q = actSearchInput.trim().toLowerCase();
+    const selectedAct = MEDICAL_CATALOG_ACTS.find(
+      (a) => a.code === selectedActCode
+    );
+    const selectedDisplay = selectedAct
+      ? `[${selectedAct.code}] ${selectedAct.label}`.toLowerCase()
+      : '';
+    if (!q || q === selectedDisplay) return MEDICAL_CATALOG_ACTS;
+    return MEDICAL_CATALOG_ACTS.filter(
+      (act) =>
+        act.code.toLowerCase().includes(q) ||
+        act.label.toLowerCase().includes(q) ||
+        act.category.toLowerCase().includes(q) ||
+        String(act.defaultPrice).includes(q)
+    );
+  }, [actSearchInput, selectedActCode]);
+
+  const handleSelectCatalogAct = (act: (typeof MEDICAL_CATALOG_ACTS)[number]) => {
+    setSelectedActCode(act.code);
+    setActSearchInput(`[${act.code}] ${act.label}`);
+    setActDropdownOpen(false);
+    setActActiveIndex(0);
+  };
+
+  const handleActInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!actDropdownOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      setActDropdownOpen(true);
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActActiveIndex((prev) =>
+        filteredCatalogActs.length === 0
+          ? 0
+          : (prev + 1) % filteredCatalogActs.length
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActActiveIndex((prev) =>
+        filteredCatalogActs.length === 0
+          ? 0
+          : (prev - 1 + filteredCatalogActs.length) % filteredCatalogActs.length
+      );
+    } else if (e.key === 'Enter' && actDropdownOpen) {
+      const target = filteredCatalogActs[actActiveIndex];
+      if (target) {
+        e.preventDefault();
+        handleSelectCatalogAct(target);
+      }
+    } else if (e.key === 'Escape') {
+      setActDropdownOpen(false);
+    }
+  };
 
   const activePendingInvoice =
     pendingInvoices.find((i) => i.id === selectedPendingId) ||
@@ -120,10 +292,14 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   }, [activePendingInvoice?.id]);
 
   const selectedPatientForBilling =
-    patients.find((p) => p.id === invPatientId) || patients[0];
+    patients.find((p) => p.id === invPatientId) || null;
 
   const draftSubtotal = draftItems.reduce(
     (sum, item) => sum + item.quantity * item.unitPrice,
+    0
+  );
+  const draftTotalUnits = draftItems.reduce(
+    (sum, item) => sum + item.quantity,
     0
   );
   const coverageRate = selectedPatientForBilling?.coverageRate || 0;
@@ -133,13 +309,14 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   const handleAddActToDraft = () => {
     const act = MEDICAL_CATALOG_ACTS.find((a) => a.code === selectedActCode);
     if (!act) return;
+    const qty = Math.max(1, Math.min(99, Math.floor(Number(actQuantity) || 1)));
     setDraftItems((prev) => {
       const existingIdx = prev.findIndex((i) => i.code === act.code);
       if (existingIdx > -1) {
         const updated = [...prev];
         updated[existingIdx] = {
           ...updated[existingIdx],
-          quantity: updated[existingIdx].quantity + actQuantity,
+          quantity: updated[existingIdx].quantity + qty,
         };
         return updated;
       }
@@ -149,12 +326,21 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
           code: act.code,
           label: act.label,
           category: act.category,
-          quantity: actQuantity,
+          quantity: qty,
           unitPrice: act.defaultPrice,
         },
       ];
     });
     setActQuantity(1);
+  };
+
+  const handleUpdateDraftItemQuantity = (code: string, rawQty: number) => {
+    const nextQty = Math.max(1, Math.min(99, Math.floor(Number(rawQty) || 1)));
+    setDraftItems((prev) =>
+      prev.map((item) =>
+        item.code === code ? { ...item, quantity: nextQty } : item
+      )
+    );
   };
 
   const handleRemoveDraftItem = (code: string) => {
@@ -274,10 +460,22 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
           )}
         </div>
 
-        <div className="px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs text-slate-700 font-medium whitespace-nowrap shrink-0">
-          {activeSubTab === 'facturation'
-            ? `Agent Facturation · ${activeUser.fullName}`
-            : `Poste Encaissement seul · ${pendingInvoices.length} facture(s) en attente`}
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {activeSubTab === 'facturation' && (
+            <button
+              type="button"
+              onClick={handleStartNewInvoice}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Créer une nouvelle facture
+            </button>
+          )}
+          <div className="px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs text-slate-700 font-medium whitespace-nowrap shrink-0">
+            {activeSubTab === 'facturation'
+              ? `Agent Facturation · ${activeUser.fullName}`
+              : `Poste Encaissement seul · ${pendingInvoices.length} facture(s) en attente`}
+          </div>
         </div>
       </div>
 
@@ -301,86 +499,294 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-            <h2 className="text-base font-semibold text-slate-900 pb-3 border-b border-slate-200">
-              1. Sélection du Patient & Ajout des Actes Médicaux
-            </h2>
+          <div
+            ref={invoiceFormRef}
+            className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5 min-w-0 scroll-mt-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+              <h2 className="text-base font-semibold text-slate-900">
+                1. Sélection du Patient & Ajout des Actes Médicaux
+              </h2>
+              <span className="text-[11px] font-medium text-slate-500">
+                {draftItems.length === 0
+                  ? 'Nouvelle facture vierge'
+                  : `${draftItems.length} acte(s) facturé(s)`}
+              </span>
+            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 min-w-0">
+              {/* Searchable Patient Combobox */}
+              <div ref={patientBoxRef} className="relative min-w-0">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Patient bénéficiaire *
                 </label>
-                <select
-                  value={invPatientId}
-                  onChange={(e) => setInvPatientId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                >
-                  {patients.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.fullName} ({p.id} · Couv. {p.coverageRate}%)
-                    </option>
-                  ))}
-                </select>
+                <div className="relative w-full min-w-0">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    ref={patientInputRef}
+                    type="text"
+                    value={patientSearchInput}
+                    onFocus={() => {
+                      setPatientDropdownOpen(true);
+                      setPatientActiveIndex(0);
+                    }}
+                    onChange={(e) => {
+                      setPatientSearchInput(e.target.value);
+                      if (invPatientId) setInvPatientId('');
+                      setPatientDropdownOpen(true);
+                      setPatientActiveIndex(0);
+                    }}
+                    onKeyDown={handlePatientInputKeyDown}
+                    placeholder="Rechercher par nom, N° dossier, tél..."
+                    className="w-full min-w-0 pl-9 pr-14 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 truncate"
+                  />
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                    {patientSearchInput && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPatientSearchInput('');
+                          setInvPatientId('');
+                          setPatientDropdownOpen(true);
+                          setPatientActiveIndex(0);
+                          patientInputRef.current?.focus();
+                        }}
+                        title="Effacer la recherche patient"
+                        className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setPatientDropdownOpen((open) => !open)}
+                      title="Ouvrir la liste des patients"
+                      className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          patientDropdownOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {patientDropdownOpen && (
+                  <div className="absolute z-40 left-0 right-0 mt-1.5 bg-white border border-slate-300 rounded-lg shadow-lg max-h-64 overflow-y-auto divide-y divide-slate-100">
+                    {filteredPatients.length === 0 ? (
+                      <div className="px-3.5 py-4 text-xs text-slate-500 text-center">
+                        Aucun patient trouvé pour « {patientSearchInput} ».
+                      </div>
+                    ) : (
+                      filteredPatients.map((p, idx) => {
+                        const isSelected = p.id === invPatientId;
+                        const isHighlighted = idx === patientActiveIndex;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onMouseEnter={() => setPatientActiveIndex(idx)}
+                            onClick={() => handleSelectPatient(p)}
+                            className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                              isHighlighted
+                                ? 'bg-teal-50 text-teal-950'
+                                : isSelected
+                                ? 'bg-slate-50 text-slate-900'
+                                : 'hover:bg-slate-50 text-slate-800'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold truncate">
+                                {p.fullName}
+                              </div>
+                              <div className="text-[10px] text-slate-500 truncate">
+                                <span className="font-mono">{p.id}</span>
+                                {p.phone ? ` · ${p.phone}` : ''}
+                                {p.insuranceProvider
+                                  ? ` · ${p.insuranceProvider}`
+                                  : ''}
+                              </div>
+                            </div>
+                            <span className="font-mono text-[11px] font-semibold text-teal-700 whitespace-nowrap shrink-0 tabular-nums">
+                              {p.coverageRate}%
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Praticien prescripteur / réalisateur
+                  Praticien prescripteur / réalisateur{' '}
+                  <span className="text-slate-400 font-normal">(optionnel)</span>
                 </label>
                 <select
-                  value={
-                    activePractitioners.some((p) => p.name === invDoctor)
-                      ? invDoctor
-                      : activePractitioners[0]?.name || ''
-                  }
+                  value={invDoctor}
                   onChange={(e) => setInvDoctor(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                 >
-                  {activePractitioners.length === 0 ? (
-                    <option value="">Aucun docteur actif</option>
-                  ) : (
-                    activePractitioners.map((prac) => (
-                      <option key={prac.id} value={prac.name}>
-                        {prac.name} ({prac.specialty})
-                      </option>
-                    ))
-                  )}
+                  <option value="">Aucun praticien (Non spécifié)</option>
+                  {activePractitioners.map((prac) => (
+                    <option key={prac.id} value={prac.name}>
+                      {prac.name} ({prac.specialty})
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
 
-            {/* Medical Catalog Selector */}
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-              <label className="block text-xs font-semibold text-slate-800">
-                Ajouter un acte médical du barème officiel GCsanté
-              </label>
-              <div className="flex flex-col sm:flex-row gap-3">
-                <select
-                  value={selectedActCode}
-                  onChange={(e) => setSelectedActCode(e.target.value)}
-                  className="flex-1 px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                >
-                  {MEDICAL_CATALOG_ACTS.map((act) => (
-                    <option key={act.code} value={act.code}>
-                      [{act.code}] {act.label} — {formatCFA(act.defaultPrice)}
-                    </option>
-                  ))}
-                </select>
+            {/* Medical Catalog Searchable Dropdown Selector */}
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-800">
+                  Ajouter un acte médical du barème officiel GCsanté
+                </label>
+                <span className="text-[11px] text-slate-500">
+                  {MEDICAL_CATALOG_ACTS.length} actes disponibles
+                </span>
+              </div>
 
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={actQuantity}
-                    onChange={(e) => setActQuantity(Number(e.target.value))}
-                    className="w-20 px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-                  />
+              <div className="space-y-2.5 min-w-0">
+                {/* Row 1: Full-width searchable dropdown */}
+                <div ref={actBoxRef} className="relative w-full min-w-0">
+                  <div className="relative w-full min-w-0">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={actSearchInput}
+                      onFocus={() => {
+                        setActDropdownOpen(true);
+                        setActActiveIndex(0);
+                      }}
+                      onChange={(e) => {
+                        setActSearchInput(e.target.value);
+                        setActDropdownOpen(true);
+                        setActActiveIndex(0);
+                      }}
+                      onKeyDown={handleActInputKeyDown}
+                      placeholder="Rechercher un acte par code, nom ou catégorie..."
+                      className="w-full min-w-0 pl-9 pr-14 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 truncate"
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                      {actSearchInput && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActSearchInput('');
+                            setActDropdownOpen(true);
+                            setActActiveIndex(0);
+                          }}
+                          title="Effacer la recherche"
+                          className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActDropdownOpen((open) => !open)}
+                        title="Ouvrir la liste des actes"
+                        className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${
+                            actDropdownOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  {actDropdownOpen && (
+                    <div className="absolute z-30 left-0 right-0 mt-1.5 bg-white border border-slate-300 rounded-lg shadow-lg max-h-64 overflow-y-auto divide-y divide-slate-100">
+                      {filteredCatalogActs.length === 0 ? (
+                        <div className="px-3.5 py-4 text-xs text-slate-500 text-center">
+                          Aucun acte trouvé pour « {actSearchInput} ».
+                        </div>
+                      ) : (
+                        filteredCatalogActs.map((act, idx) => {
+                          const isSelected = act.code === selectedActCode;
+                          const isHighlighted = idx === actActiveIndex;
+                          return (
+                            <button
+                              key={act.code}
+                              type="button"
+                              onMouseEnter={() => setActActiveIndex(idx)}
+                              onClick={() => handleSelectCatalogAct(act)}
+                              className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors cursor-pointer ${
+                                isHighlighted
+                                  ? 'bg-teal-50 text-teal-950'
+                                  : isSelected
+                                  ? 'bg-slate-50 text-slate-900'
+                                  : 'hover:bg-slate-50 text-slate-800'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-mono text-[11px] font-semibold text-teal-700 shrink-0">
+                                    {act.code}
+                                  </span>
+                                  <span className="font-medium truncate">
+                                    {act.label}
+                                  </span>
+                                </div>
+                                <span className="text-[10px] text-slate-500">
+                                  {act.category}
+                                </span>
+                              </div>
+                              <span className="font-mono font-semibold text-slate-900 whitespace-nowrap shrink-0 tabular-nums">
+                                {formatCFA(act.defaultPrice)}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Row 2: Quantity + unit price preview + Add button */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                  <div className="flex items-center gap-2.5">
+                    <label
+                      htmlFor="billing-act-qty"
+                      className="text-xs font-medium text-slate-600"
+                    >
+                      Quantité
+                    </label>
+                    <input
+                      id="billing-act-qty"
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={actQuantity}
+                      onChange={(e) => setActQuantity(Number(e.target.value))}
+                      className="w-20 px-3 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                    {(() => {
+                      const activeAct = MEDICAL_CATALOG_ACTS.find(
+                        (a) => a.code === selectedActCode
+                      );
+                      if (!activeAct) return null;
+                      return (
+                        <span className="text-xs text-slate-500 font-mono tabular-nums">
+                          PU :{' '}
+                          <strong className="text-slate-800">
+                            {formatCFA(activeAct.defaultPrice)}
+                          </strong>
+                        </span>
+                      );
+                    })()}
+                  </div>
+
                   <button
                     type="button"
                     onClick={handleAddActToDraft}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <FilePlus className="w-3.5 h-3.5" />
                     Ajouter l’acte
@@ -417,8 +823,21 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                           </span>{' '}
                           · <span className="font-medium text-slate-900">{item.label}</span>
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {item.quantity}
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={item.quantity}
+                            onChange={(e) =>
+                              handleUpdateDraftItemQuantity(
+                                item.code,
+                                Number(e.target.value)
+                              )
+                            }
+                            aria-label={`Quantité pour ${item.label}`}
+                            className="w-16 px-2 py-1 text-right text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                          />
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                           {formatCFA(item.unitPrice)}
@@ -430,6 +849,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRemoveDraftItem(item.code)}
+                            title="Retirer cet acte"
                             className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -449,17 +869,37 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
               Récapitulatif Financier & Envoi en Caisse
             </h2>
 
-            {selectedPatientForBilling && (
+            {selectedPatientForBilling ? (
               <div className="space-y-3 text-xs">
-                <div className="flex justify-between py-1">
-                  <span className="text-slate-500">Patient :</span>
-                  <span className="font-semibold text-slate-900">
+                <div className="flex justify-between gap-2 py-1">
+                  <span className="text-slate-500 shrink-0">Patient :</span>
+                  <span className="font-semibold text-slate-900 text-right">
                     {selectedPatientForBilling.fullName} ({selectedPatientForBilling.id})
                   </span>
                 </div>
-                <div className="flex justify-between py-1">
-                  <span className="text-slate-500">Organisme Tiers Payant :</span>
-                  <span className="font-medium text-slate-800">
+                <div className="flex justify-between gap-2 py-1">
+                  <span className="text-slate-500 shrink-0">Praticien :</span>
+                  <span
+                    className={
+                      invDoctor
+                        ? 'font-medium text-slate-800 text-right'
+                        : 'text-slate-400 italic text-right'
+                    }
+                  >
+                    {invDoctor || 'Non spécifié'}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 py-1">
+                  <span className="text-slate-500 shrink-0">
+                    Actes facturés :
+                  </span>
+                  <span className="font-mono font-medium text-slate-800 tabular-nums">
+                    {draftItems.length} ligne(s) · {draftTotalUnits} unité(s)
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 py-1">
+                  <span className="text-slate-500 shrink-0">Organisme Tiers Payant :</span>
+                  <span className="font-medium text-slate-800 text-right">
                     {selectedPatientForBilling.insuranceProvider}
                   </span>
                 </div>
@@ -485,7 +925,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                   </span>
                 </div>
 
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-2">
                   <div>
                     <span className="block text-xs font-semibold text-slate-900">
                       Net à payer par le patient en Caisse
@@ -494,18 +934,22 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                       Ticket modérateur ({100 - coverageRate}%)
                     </span>
                   </div>
-                  <span className="text-xl font-bold font-mono tabular-nums text-teal-800">
+                  <span className="text-xl font-bold font-mono tabular-nums text-teal-800 whitespace-nowrap">
                     {formatCFA(draftPatientPayable)}
                   </span>
                 </div>
+              </div>
+            ) : (
+              <div className="p-4 bg-slate-50 border border-dashed border-slate-300 rounded-lg text-xs text-slate-600 text-center">
+                Recherchez et sélectionnez un patient dans le menu déroulant pour préparer cette facture.
               </div>
             )}
 
             <button
               type="button"
-              disabled={draftItems.length === 0}
+              disabled={draftItems.length === 0 || !selectedPatientForBilling}
               onClick={handleEmitInvoiceToCashier}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
             >
               <span>Émettre la facture & Transmettre à la Caisse Bureau d’entrée</span>
               <ArrowRight className="w-4 h-4" />
@@ -531,7 +975,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
                     <th className="py-2.5 px-4">N° Facture & Date</th>
                     <th className="py-2.5 px-4">Patient</th>
-                    <th className="py-2.5 px-4">Médecin Prescripteur</th>
+                    <th className="py-2.5 px-4">Praticien (optionnel)</th>
                     <th className="py-2.5 px-4">Actes facturés</th>
                     <th className="py-2.5 px-4 text-right">Net Patient</th>
                     <th className="py-2.5 px-4 text-right">Statut Caisse</th>
@@ -555,7 +999,9 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                         </div>
                       </td>
                       <td className="py-2.5 px-4 text-slate-700">
-                        {inv.doctorName}
+                        {inv.doctorName || (
+                          <span className="text-slate-400 italic">Non spécifié</span>
+                        )}
                       </td>
                       <td className="py-2.5 px-4">
                         {inv.items.map((it, idx) => (
@@ -656,7 +1102,10 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                           {inv.patientName}
                         </p>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          {inv.items.length} acte(s) · Prescrit par {inv.doctorName}
+                          {inv.items.length} acte(s)
+                          {inv.doctorName
+                            ? ` · Prescrit par ${inv.doctorName}`
+                            : ' · Sans praticien'}
                         </p>
                       </div>
 
