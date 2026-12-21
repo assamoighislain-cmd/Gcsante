@@ -197,6 +197,7 @@ const supabase = createSupabaseServerClient();
 const ALLOWED_STATE_COLLECTIONS = new Set<string>([
   'patients',
   'insuranceProviders',
+  'practitioners',
   'admissions',
   'appointments',
   'invoices',

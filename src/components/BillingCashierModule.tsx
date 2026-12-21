@@ -16,13 +16,10 @@ import {
   Invoice,
   InvoiceItem,
   Patient,
+  Practitioner,
   Receipt,
 } from '../types/gcsante';
-import {
-  formatCFA,
-  MEDICAL_CATALOG_ACTS,
-  PRACTITIONERS,
-} from '../data/initialData';
+import { formatCFA, MEDICAL_CATALOG_ACTS } from '../data/initialData';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 
 interface BillingCashierModuleProps {
@@ -31,6 +28,7 @@ interface BillingCashierModuleProps {
   invoices: Invoice[];
   receipts: Receipt[];
   patients: Patient[];
+  practitioners: Practitioner[];
   documentHeaderConfig: DocumentHeaderConfig;
   preselectedPatientId?: string | null;
   onClearPreselectedPatient?: () => void;
@@ -44,15 +42,20 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   invoices,
   receipts,
   patients,
+  practitioners,
   documentHeaderConfig,
   preselectedPatientId,
   onClearPreselectedPatient,
   onCreateInvoice,
   onProcessPayment,
 }) => {
+  const activePractitioners = practitioners.filter((p) => p.active !== false);
+
   // New invoice builder state (Service Facturation - Bureau d'entrée)
   const [invPatientId, setInvPatientId] = useState<string>(patients[0]?.id || '');
-  const [invDoctor, setInvDoctor] = useState<string>(PRACTITIONERS[0].name);
+  const [invDoctor, setInvDoctor] = useState<string>(
+    () => activePractitioners[0]?.name || practitioners[0]?.name || ''
+  );
   const [selectedActCode, setSelectedActCode] = useState<string>(
     MEDICAL_CATALOG_ACTS[0].code
   );
@@ -326,15 +329,23 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                   Praticien prescripteur / réalisateur
                 </label>
                 <select
-                  value={invDoctor}
+                  value={
+                    activePractitioners.some((p) => p.name === invDoctor)
+                      ? invDoctor
+                      : activePractitioners[0]?.name || ''
+                  }
                   onChange={(e) => setInvDoctor(e.target.value)}
                   className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                 >
-                  {PRACTITIONERS.map((prac) => (
-                    <option key={prac.id} value={prac.name}>
-                      {prac.name} ({prac.specialty})
-                    </option>
-                  ))}
+                  {activePractitioners.length === 0 ? (
+                    <option value="">Aucun docteur actif</option>
+                  ) : (
+                    activePractitioners.map((prac) => (
+                      <option key={prac.id} value={prac.name}>
+                        {prac.name} ({prac.specialty})
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
             </div>

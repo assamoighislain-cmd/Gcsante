@@ -17,6 +17,7 @@ import {
   PharmacyInvoice,
   PharmacyReceipt,
   PharmacySupplier,
+  Practitioner,
   PractitionerThread,
   Receipt,
   StockInventory,
@@ -216,13 +217,17 @@ export const INITIAL_INSURANCE_PROVIDERS: InsuranceProvider[] = [
   },
 ];
 
-export const PRACTITIONERS = [
+export const INITIAL_PRACTITIONERS: Practitioner[] = [
   {
     id: 'PRAC-01',
     name: 'Dr. Kouassi Marc-Antoine',
     role: 'Médecin Chef',
     specialty: 'Médecine Générale',
     department: 'Médecine Générale',
+    phone: '+225 07 07 12 34 56',
+    email: 'm.kouassi@gcsante-clinique.ci',
+    orderNumber: 'ONM-CI-1428',
+    active: true,
   },
   {
     id: 'PRAC-02',
@@ -230,6 +235,10 @@ export const PRACTITIONERS = [
     role: 'Praticien Spécialiste',
     specialty: 'Pédiatrie',
     department: 'Pédiatrie',
+    phone: '+225 07 08 45 67 89',
+    email: 'a.bamba@gcsante-clinique.ci',
+    orderNumber: 'ONM-CI-1873',
+    active: true,
   },
   {
     id: 'PRAC-03',
@@ -237,6 +246,10 @@ export const PRACTITIONERS = [
     role: 'Gynécologue-Obstétricienne',
     specialty: 'Gynécologie-Obstétrique',
     department: 'Gynécologie-Obstétrique',
+    phone: '+225 07 09 23 45 61',
+    email: 'v.nguessan@gcsante-clinique.ci',
+    orderNumber: 'ONM-CI-2041',
+    active: true,
   },
   {
     id: 'PRAC-04',
@@ -244,6 +257,10 @@ export const PRACTITIONERS = [
     role: 'Cardiologue',
     specialty: 'Cardiologie',
     department: 'Cardiologie',
+    phone: '+225 07 01 98 76 54',
+    email: 'i.toure@gcsante-clinique.ci',
+    orderNumber: 'ONM-CI-1655',
+    active: true,
   },
   {
     id: 'PRAC-05',
@@ -251,8 +268,14 @@ export const PRACTITIONERS = [
     role: 'Pharmacien Responsable',
     specialty: 'Pharmacie Hospitalière',
     department: 'Pharmacie',
+    phone: '+225 07 05 33 22 11',
+    email: 's.konan@gcsante-clinique.ci',
+    orderNumber: 'ONP-CI-0912',
+    active: true,
   },
 ];
+
+export const PRACTITIONERS: Practitioner[] = INITIAL_PRACTITIONERS;
 
 export const MEDICAL_CATALOG_ACTS: MedicalCatalogAct[] = [
   { code: 'CONS-GEN', label: 'Consultation Médecine Générale', category: 'Consultation', defaultPrice: 10000 },

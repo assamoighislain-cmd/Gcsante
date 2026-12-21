@@ -8,13 +8,18 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { Admission, DocumentHeaderConfig, Patient } from '../types/gcsante';
-import { PRACTITIONERS } from '../data/initialData';
+import {
+  Admission,
+  DocumentHeaderConfig,
+  Patient,
+  Practitioner,
+} from '../types/gcsante';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 
 interface AdmissionsModuleProps {
   admissions: Admission[];
   patients: Patient[];
+  practitioners: Practitioner[];
   documentHeaderConfig: DocumentHeaderConfig;
   preselectedPatientId?: string | null;
   onClearPreselectedPatient?: () => void;
@@ -25,12 +30,14 @@ interface AdmissionsModuleProps {
 export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   admissions,
   patients,
+  practitioners,
   documentHeaderConfig,
   preselectedPatientId,
   onClearPreselectedPatient,
   onAddAdmission,
   onUpdateAdmissionStatus,
 }) => {
+  const activePractitioners = practitioners.filter((p) => p.active !== false);
   const [selectedAdmissionId, setSelectedAdmissionId] = useState<string>(
     admissions[0]?.id || ''
   );
@@ -44,7 +51,9 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   const [department, setDepartment] =
     useState<Admission['department']>('Médecine Générale');
   const [roomBed, setRoomBed] = useState('Pavillon A · Chambre 108 · Lit 1');
-  const [attendingDoctor, setAttendingDoctor] = useState(PRACTITIONERS[0].name);
+  const [attendingDoctor, setAttendingDoctor] = useState(
+    () => activePractitioners[0]?.name || practitioners[0]?.name || ''
+  );
   const [reason, setReason] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
   const [notes, setNotes] = useState('');
@@ -577,15 +586,25 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                     Médecin référent
                   </label>
                   <select
-                    value={attendingDoctor}
+                    value={
+                      activePractitioners.some(
+                        (p) => p.name === attendingDoctor
+                      )
+                        ? attendingDoctor
+                        : activePractitioners[0]?.name || ''
+                    }
                     onChange={(e) => setAttendingDoctor(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   >
-                    {PRACTITIONERS.map((prac) => (
-                      <option key={prac.id} value={prac.name}>
-                        {prac.name} ({prac.specialty})
-                      </option>
-                    ))}
+                    {activePractitioners.length === 0 ? (
+                      <option value="">Aucun docteur actif</option>
+                    ) : (
+                      activePractitioners.map((prac) => (
+                        <option key={prac.id} value={prac.name}>
+                          {prac.name} ({prac.specialty})
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>

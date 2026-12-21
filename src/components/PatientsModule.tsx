@@ -22,16 +22,15 @@ import {
   InsuranceProvider,
   NavigationTab,
   Patient,
+  Practitioner,
   VitalSigns,
 } from '../types/gcsante';
-import {
-  generatePatientBarcode,
-  PRACTITIONERS,
-} from '../data/initialData';
+import { generatePatientBarcode } from '../data/initialData';
 
 interface PatientsModuleProps {
   patients: Patient[];
   insuranceProviders: InsuranceProvider[];
+  practitioners: Practitioner[];
   activeUserName: string;
   onAddPatient: (patient: Patient) => void;
   onUpdatePatient: (patient: Patient) => void;
@@ -76,6 +75,7 @@ function computeBmi(weightKg: number, heightCm?: number): string | null {
 export const PatientsModule: React.FC<PatientsModuleProps> = ({
   patients,
   insuranceProviders,
+  practitioners,
   activeUserName,
   onAddPatient,
   onUpdatePatient,
@@ -150,8 +150,16 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   // Insurance history toggle
   const [showInsuranceHistory, setShowInsuranceHistory] = useState(false);
 
+  // Active practitioners for clinical note authoring
+  const activePractitioners = useMemo(
+    () => practitioners.filter((p) => p.active !== false),
+    [practitioners]
+  );
+
   // Clinical note form
-  const [noteDoctor, setNoteDoctor] = useState(PRACTITIONERS[0].name);
+  const [noteDoctor, setNoteDoctor] = useState(
+    () => activePractitioners[0]?.name || practitioners[0]?.name || ''
+  );
   const [noteSummary, setNoteSummary] = useState('');
 
   // Vitals sheet form & history
@@ -484,7 +492,11 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     e.preventDefault();
     if (!selectedPatient || !noteSummary.trim()) return;
     const prac =
-      PRACTITIONERS.find((p) => p.name === noteDoctor) || PRACTITIONERS[0];
+      activePractitioners.find((p) => p.name === noteDoctor) ||
+      activePractitioners[0] ||
+      practitioners.find((p) => p.name === noteDoctor) ||
+      practitioners[0];
+    if (!prac) return;
     const today = new Date().toISOString().slice(0, 10);
     const updated: Patient = {
       ...selectedPatient,
@@ -1390,15 +1402,23 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                       Ajouter une observation médicale au dossier
                     </label>
                     <select
-                      value={noteDoctor}
+                      value={
+                        activePractitioners.some((p) => p.name === noteDoctor)
+                          ? noteDoctor
+                          : activePractitioners[0]?.name || ''
+                      }
                       onChange={(e) => setNoteDoctor(e.target.value)}
                       className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
                     >
-                      {PRACTITIONERS.map((prac) => (
-                        <option key={prac.id} value={prac.name}>
-                          {prac.name} ({prac.specialty})
-                        </option>
-                      ))}
+                      {activePractitioners.length === 0 ? (
+                        <option value="">Aucun docteur actif</option>
+                      ) : (
+                        activePractitioners.map((prac) => (
+                          <option key={prac.id} value={prac.name}>
+                            {prac.name} ({prac.specialty})
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                   <textarea

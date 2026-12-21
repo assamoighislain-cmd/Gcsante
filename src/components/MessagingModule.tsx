@@ -9,14 +9,15 @@ import {
 } from 'lucide-react';
 import {
   Patient,
+  Practitioner,
   PractitionerThread,
   SecureMessage,
 } from '../types/gcsante';
-import { PRACTITIONERS } from '../data/initialData';
 
 interface MessagingModuleProps {
   threads: PractitionerThread[];
   patients: Patient[];
+  practitioners: Practitioner[];
   onSendMessage: (threadId: string, message: SecureMessage) => void;
   onCreateThread: (thread: PractitionerThread) => void;
 }
@@ -24,14 +25,16 @@ interface MessagingModuleProps {
 export const MessagingModule: React.FC<MessagingModuleProps> = ({
   threads,
   patients,
+  practitioners,
   onSendMessage,
   onCreateThread,
 }) => {
+  const activePractitioners = practitioners.filter((p) => p.active !== false);
   const [selectedThreadId, setSelectedThreadId] = useState<string>(
     threads[0]?.id || ''
   );
   const [activeSenderName, setActiveSenderName] = useState<string>(
-    PRACTITIONERS[0].name
+    () => activePractitioners[0]?.name || practitioners[0]?.name || ''
   );
   const [linkedPatientId, setLinkedPatientId] = useState<string>('');
   const [priority, setPriority] =
@@ -52,7 +55,10 @@ export const MessagingModule: React.FC<MessagingModuleProps> = ({
     if (!activeThread || !messageText.trim()) return;
 
     const prac =
-      PRACTITIONERS.find((p) => p.name === activeSenderName) || PRACTITIONERS[0];
+      activePractitioners.find((p) => p.name === activeSenderName) ||
+      activePractitioners[0] ||
+      practitioners[0];
+    if (!prac) return;
     const pat = patients.find((p) => p.id === linkedPatientId);
     const nowTime = new Date().toTimeString().slice(0, 5);
 
@@ -77,14 +83,17 @@ export const MessagingModule: React.FC<MessagingModuleProps> = ({
     if (!newThreadTitle.trim() || !initialMessageText.trim()) return;
 
     const prac =
-      PRACTITIONERS.find((p) => p.name === activeSenderName) || PRACTITIONERS[0];
+      activePractitioners.find((p) => p.name === activeSenderName) ||
+      activePractitioners[0] ||
+      practitioners[0];
+    if (!prac) return;
     const nowTime = new Date().toTimeString().slice(0, 5);
 
     const created: PractitionerThread = {
       id: `THR-0${threads.length + 1}`,
       title: newThreadTitle.trim(),
       departmentTag: newThreadDept,
-      participants: PRACTITIONERS.map((p) => p.name),
+      participants: activePractitioners.map((p) => p.name),
       unreadCount: 0,
       messages: [
         {
@@ -123,15 +132,23 @@ export const MessagingModule: React.FC<MessagingModuleProps> = ({
           <div className="flex items-center gap-2 text-xs">
             <span className="text-slate-500 whitespace-nowrap">Praticien actif :</span>
             <select
-              value={activeSenderName}
+              value={
+                activePractitioners.some((p) => p.name === activeSenderName)
+                  ? activeSenderName
+                  : activePractitioners[0]?.name || ''
+              }
               onChange={(e) => setActiveSenderName(e.target.value)}
               className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg"
             >
-              {PRACTITIONERS.map((p) => (
-                <option key={p.id} value={p.name}>
-                  {p.name} ({p.specialty})
-                </option>
-              ))}
+              {activePractitioners.length === 0 ? (
+                <option value="">Aucun praticien actif</option>
+              ) : (
+                activePractitioners.map((p) => (
+                  <option key={p.id} value={p.name}>
+                    {p.name} ({p.specialty})
+                  </option>
+                ))
+              )}
             </select>
           </div>
 

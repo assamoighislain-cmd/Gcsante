@@ -48,6 +48,7 @@ import {
   PharmacyReceipt,
   PharmacySubTab,
   PharmacySupplier,
+  Practitioner,
   StockInventory,
   StockTransfer,
   StorageLocation,
@@ -56,7 +57,6 @@ import {
   formatCFA,
   formatMonthKeyLabel,
   getPatientBarcode,
-  PRACTITIONERS,
 } from '../data/initialData';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 import {
@@ -93,6 +93,7 @@ interface PharmacyModuleProps {
   pharmacyReceipts: PharmacyReceipt[];
   dispensations: DispensationRecord[];
   patients: Patient[];
+  practitioners: Practitioner[];
   onSaveDraftPharmacyInvoice: (invoice: PharmacyInvoice) => void;
   onEmitPharmacyInvoice: (invoice: PharmacyInvoice) => void;
   onValidatePharmacyInvoice: (invoiceId: string, validatedBy: string) => void;
@@ -151,6 +152,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   pharmacyReceipts,
   dispensations,
   patients,
+  practitioners,
   onSaveDraftPharmacyInvoice,
   onEmitPharmacyInvoice,
   onValidatePharmacyInvoice,
@@ -169,6 +171,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   onCloseMonthlyStock,
   onImportStockExcel,
 }) => {
+  const activePractitioners = practitioners.filter((p) => p.active !== false);
   const referenceDate = new Date('2026-11-03T00:00:00');
   const getDaysUntilExpiry = (expiryDateStr: string) => {
     const exp = new Date(expiryDateStr);
@@ -286,10 +289,13 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   );
 
   const [billPrescriber, setBillPrescriber] = useState<string>(
-    PRACTITIONERS[0].name
+    () => activePractitioners[0]?.name || practitioners[0]?.name || ''
   );
   const [prescriberSearchInput, setPrescriberSearchInput] = useState<string>(
-    `${PRACTITIONERS[0].name} — ${PRACTITIONERS[0].specialty}`
+    () => {
+      const first = activePractitioners[0] || practitioners[0];
+      return first ? `${first.name} — ${first.specialty}` : '';
+    }
   );
   const [prescriberDropdownOpen, setPrescriberDropdownOpen] =
     useState<boolean>(false);
@@ -432,7 +438,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     );
   });
 
-  const matchingPrescribers = PRACTITIONERS.filter((prac) => {
+  const matchingPrescribers = activePractitioners.filter((prac) => {
     const q = prescriberSearchInput.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -623,9 +629,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     }
   };
 
-  const handleSelectPrescriberFromSearch = (
-    prac: (typeof PRACTITIONERS)[number]
-  ) => {
+  const handleSelectPrescriberFromSearch = (prac: Practitioner) => {
     setBillPrescriber(prac.name);
     setPrescriberSearchInput(`${prac.name} — ${prac.specialty}`);
     setPrescriberDropdownOpen(false);
@@ -811,7 +815,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       setBillPatientId(matchedPatient.id);
       setPatientSearchInput(`${matchedPatient.fullName} (${matchedPatient.id})`);
     }
-    const matchedPrac = PRACTITIONERS.find((p) => p.name === inv.prescriberName);
+    const matchedPrac = practitioners.find((p) => p.name === inv.prescriberName);
     setBillPrescriber(inv.prescriberName);
     setPrescriberSearchInput(
       matchedPrac
@@ -941,7 +945,11 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       id: existingDraft?.id || getNextPharmacyInvoiceId(),
       patientId: selectedPatientForBilling.id,
       patientName: selectedPatientForBilling.fullName,
-      prescriberName: billPrescriber.trim() || PRACTITIONERS[0].name,
+      prescriberName:
+        billPrescriber.trim() ||
+        activePractitioners[0]?.name ||
+        practitioners[0]?.name ||
+        '',
       billingAgentName: billingAgent,
       createdAt: existingDraft?.createdAt || nowStr,
       items: draftMedItems,
@@ -3205,7 +3213,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                 <div className="flex justify-between py-1">
                   <span className="text-slate-500">Prescripteur :</span>
                   <span className="font-medium text-slate-800">
-                    {billPrescriber || PRACTITIONERS[0].name}
+                    {billPrescriber ||
+                      activePractitioners[0]?.name ||
+                      'Non renseigné'}
                   </span>
                 </div>
                 <div className="flex justify-between py-1">

@@ -8,12 +8,18 @@ import {
   Receipt,
   UserCheck,
 } from 'lucide-react';
-import { Appointment, NavigationTab, Patient } from '../types/gcsante';
-import { formatCFA, PRACTITIONERS } from '../data/initialData';
+import {
+  Appointment,
+  NavigationTab,
+  Patient,
+  Practitioner,
+} from '../types/gcsante';
+import { formatCFA } from '../data/initialData';
 
 interface AppointmentsModuleProps {
   appointments: Appointment[];
   patients: Patient[];
+  practitioners: Practitioner[];
   preselectedPatientId?: string | null;
   onClearPreselectedPatient?: () => void;
   onAddAppointment: (appointment: Appointment) => void;
@@ -24,12 +30,14 @@ interface AppointmentsModuleProps {
 export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
   appointments,
   patients,
+  practitioners,
   preselectedPatientId,
   onClearPreselectedPatient,
   onAddAppointment,
   onUpdateAppointmentStatus,
   onNavigateWithPatient,
 }) => {
+  const activePractitioners = practitioners.filter((p) => p.active !== false);
   const [doctorFilter, setDoctorFilter] = useState<string>('ALL');
 
   // Booking form state
@@ -37,7 +45,7 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
     patients[0]?.id || ''
   );
   const [selectedDoctorName, setSelectedDoctorName] = useState<string>(
-    PRACTITIONERS[0].name
+    () => activePractitioners[0]?.name || practitioners[0]?.name || ''
   );
   const [date, setDate] = useState('2026-11-03');
   const [time, setTime] = useState('14:00');
@@ -61,8 +69,12 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
   const handleBookAppointment = (e: React.FormEvent) => {
     e.preventDefault();
     const pat = patients.find((p) => p.id === selectedPatientId);
-    const doc = PRACTITIONERS.find((d) => d.name === selectedDoctorName) || PRACTITIONERS[0];
-    if (!pat || !reason.trim()) return;
+    const doc =
+      activePractitioners.find((d) => d.name === selectedDoctorName) ||
+      activePractitioners[0] ||
+      practitioners.find((d) => d.name === selectedDoctorName) ||
+      practitioners[0];
+    if (!pat || !doc || !reason.trim()) return;
 
     const nextNum = 4414 + appointments.length;
     const fee = doc.specialty === 'Médecine Générale' ? 10000 : 15000;
@@ -114,9 +126,10 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
             className="px-3 py-2 text-xs font-medium text-slate-900 bg-white border border-slate-300 rounded-lg"
           >
             <option value="ALL">Tous les praticiens ({appointments.length})</option>
-            {PRACTITIONERS.slice(0, 4).map((prac) => (
+            {practitioners.map((prac) => (
               <option key={prac.id} value={prac.name}>
                 {prac.name} · {prac.specialty}
+                {prac.active === false ? ' (Désactivé)' : ''}
               </option>
             ))}
           </select>
@@ -167,15 +180,23 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
                 Praticien & Spécialité *
               </label>
               <select
-                value={selectedDoctorName}
+                value={
+                  activePractitioners.some((p) => p.name === selectedDoctorName)
+                    ? selectedDoctorName
+                    : activePractitioners[0]?.name || ''
+                }
                 onChange={(e) => setSelectedDoctorName(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
               >
-                {PRACTITIONERS.slice(0, 4).map((prac) => (
-                  <option key={prac.id} value={prac.name}>
-                    {prac.name} — {prac.specialty}
-                  </option>
-                ))}
+                {activePractitioners.length === 0 ? (
+                  <option value="">Aucun docteur actif</option>
+                ) : (
+                  activePractitioners.map((prac) => (
+                    <option key={prac.id} value={prac.name}>
+                      {prac.name} — {prac.specialty}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 

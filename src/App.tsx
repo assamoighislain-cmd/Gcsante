@@ -13,6 +13,7 @@ import {
   Pill,
   RotateCcw,
   Settings,
+  Stethoscope,
   UserCheck,
   UserCog,
   Users,
@@ -41,6 +42,7 @@ import {
   PharmacyReceipt,
   PharmacySubTab,
   PharmacySupplier,
+  Practitioner,
   PractitionerThread,
   Receipt,
   SecureMessage,
@@ -64,6 +66,7 @@ import {
   INITIAL_PHARMACY_INVOICES,
   INITIAL_PHARMACY_RECEIPTS,
   INITIAL_PHARMACY_SUPPLIERS,
+  INITIAL_PRACTITIONERS,
   INITIAL_RECEIPTS,
   INITIAL_STOCK_INVENTORIES,
   INITIAL_STOCK_TRANSFERS,
@@ -82,6 +85,7 @@ import { SupplierPriceSyncPayload } from './components/PharmacyGoodsReceiptView'
 import { StockExcelImportPayload } from './utils/pharmacyExcelImport';
 import { MessagingModule } from './components/MessagingModule';
 import { UsersManagementModule } from './components/UsersManagementModule';
+import { DoctorsManagementModule } from './components/DoctorsManagementModule';
 import { SettingsModule } from './components/SettingsModule';
 
 const STORAGE_KEY = 'gcsante_clinical_state_v3';
@@ -133,6 +137,12 @@ const NAV_ITEMS: {
     label: 'Messagerie Praticiens',
     breadcrumb: 'Coordination Clinique Sécurisée',
     icon: MessageSquareLock,
+  },
+  {
+    id: 'doctors',
+    label: 'Docteurs & Praticiens',
+    breadcrumb: 'Équipe Médicale · Création, Modification & Statut',
+    icon: Stethoscope,
   },
   {
     id: 'users',
@@ -490,6 +500,24 @@ export default function App() {
     return INITIAL_INSURANCE_PROVIDERS;
   });
 
+  const [practitioners, setPractitioners] = useState<Practitioner[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsedPrac = JSON.parse(saved).practitioners;
+        if (Array.isArray(parsedPrac) && parsedPrac.length > 0) {
+          return (parsedPrac as Practitioner[]).map((p) => ({
+            ...p,
+            active: p.active !== false,
+          }));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_PRACTITIONERS;
+  });
+
   const [admissions, setAdmissions] = useState<Admission[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -844,6 +872,7 @@ export default function App() {
   const buildCurrentStateMap = () => ({
     patients,
     insuranceProviders,
+    practitioners,
     admissions,
     appointments,
     invoices,
@@ -911,6 +940,14 @@ export default function App() {
           if (Array.isArray(cols.insuranceProviders)) {
             setInsuranceProviders(
               cols.insuranceProviders as InsuranceProvider[]
+            );
+          }
+          if (Array.isArray(cols.practitioners)) {
+            setPractitioners(
+              (cols.practitioners as Practitioner[]).map((p) => ({
+                ...p,
+                active: p.active !== false,
+              }))
             );
           }
           if (Array.isArray(cols.admissions)) {
@@ -1039,6 +1076,7 @@ export default function App() {
     const stateMap = {
       patients,
       insuranceProviders,
+      practitioners,
       admissions,
       appointments,
       invoices,
@@ -1119,6 +1157,7 @@ export default function App() {
     authSession,
     patients,
     insuranceProviders,
+    practitioners,
     admissions,
     appointments,
     invoices,
@@ -1150,6 +1189,7 @@ export default function App() {
           'billing_cashier',
           'pharmacy',
           'messaging',
+          'doctors',
           'users',
           'settings',
         ]
@@ -1162,6 +1202,7 @@ export default function App() {
           'billing_cashier',
           'pharmacy',
           'messaging',
+          'doctors',
           'settings',
         ]
       : activeUser.userRole === 'pgp'
@@ -1365,6 +1406,78 @@ export default function App() {
             ? { ...p, insuranceProvider: updated.name }
             : p
         )
+      );
+    }
+  };
+
+  // Practitioner / Doctor Handlers
+  const handleAddPractitioner = (practitioner: Practitioner) => {
+    setPractitioners((prev) => [...prev, practitioner]);
+  };
+
+  const handleUpdatePractitioner = (
+    updated: Practitioner,
+    previousName?: string
+  ) => {
+    setPractitioners((prev) =>
+      prev.map((p) => (p.id === updated.id ? updated : p))
+    );
+    if (previousName && previousName !== updated.name) {
+      setPatients((prev) =>
+        prev.map((pat) => ({
+          ...pat,
+          clinicalNotes: pat.clinicalNotes.map((n) =>
+            n.doctor === previousName ? { ...n, doctor: updated.name } : n
+          ),
+        }))
+      );
+      setAdmissions((prev) =>
+        prev.map((adm) =>
+          adm.attendingDoctor === previousName
+            ? { ...adm, attendingDoctor: updated.name }
+            : adm
+        )
+      );
+      setAppointments((prev) =>
+        prev.map((app) =>
+          app.doctorName === previousName
+            ? { ...app, doctorName: updated.name, specialty: updated.specialty }
+            : app
+        )
+      );
+      setInvoices((prev) =>
+        prev.map((inv) =>
+          inv.doctorName === previousName
+            ? { ...inv, doctorName: updated.name }
+            : inv
+        )
+      );
+      setPharmacyInvoices((prev) =>
+        prev.map((inv) =>
+          inv.prescriberName === previousName
+            ? { ...inv, prescriberName: updated.name }
+            : inv
+        )
+      );
+      setDispensations((prev) =>
+        prev.map((disp) =>
+          disp.prescriberName === previousName
+            ? { ...disp, prescriberName: updated.name }
+            : disp
+        )
+      );
+      setThreads((prev) =>
+        prev.map((t) => ({
+          ...t,
+          participants: t.participants.map((name) =>
+            name === previousName ? updated.name : name
+          ),
+          messages: t.messages.map((m) =>
+            m.senderName === previousName
+              ? { ...m, senderName: updated.name }
+              : m
+          ),
+        }))
       );
     }
   };
@@ -2806,6 +2919,7 @@ export default function App() {
             <PatientsModule
               patients={patients}
               insuranceProviders={insuranceProviders}
+              practitioners={practitioners}
               activeUserName={activeUser.fullName}
               onAddPatient={handleAddPatient}
               onUpdatePatient={handleUpdatePatient}
@@ -2820,6 +2934,7 @@ export default function App() {
               <AdmissionsModule
                 admissions={admissions}
                 patients={patients}
+                practitioners={practitioners}
                 documentHeaderConfig={documentHeaderConfig}
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
@@ -2833,6 +2948,7 @@ export default function App() {
               <AppointmentsModule
                 appointments={appointments}
                 patients={patients}
+                practitioners={practitioners}
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onAddAppointment={handleAddAppointment}
@@ -2849,6 +2965,7 @@ export default function App() {
                 invoices={invoices}
                 receipts={receipts}
                 patients={patients}
+                practitioners={practitioners}
                 documentHeaderConfig={documentHeaderConfig}
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
@@ -2879,6 +2996,7 @@ export default function App() {
               pharmacyReceipts={pharmacyReceipts}
               dispensations={dispensations}
               patients={patients}
+              practitioners={practitioners}
               onSaveDraftPharmacyInvoice={handleSaveDraftPharmacyInvoice}
               onEmitPharmacyInvoice={handleEmitPharmacyInvoice}
               onValidatePharmacyInvoice={handleValidatePharmacyInvoice}
@@ -2903,8 +3021,17 @@ export default function App() {
             <MessagingModule
               threads={threads}
               patients={patients}
+              practitioners={practitioners}
               onSendMessage={handleSendMessage}
               onCreateThread={handleCreateThread}
+            />
+          )}
+
+          {activeTab === 'doctors' && allowedNavIds.includes('doctors') && (
+            <DoctorsManagementModule
+              practitioners={practitioners}
+              onAddPractitioner={handleAddPractitioner}
+              onUpdatePractitioner={handleUpdatePractitioner}
             />
           )}
 

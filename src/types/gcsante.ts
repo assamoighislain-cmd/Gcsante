@@ -6,6 +6,7 @@ export type NavigationTab =
   | 'billing_cashier'
   | 'pharmacy'
   | 'messaging'
+  | 'doctors'
   | 'users'
   | 'settings';
 
@@ -564,6 +565,18 @@ export interface SecureMessage {
   linkedPatientId?: string;
   linkedPatientName?: string;
   priority: 'Normale' | 'Avis spécialisé' | 'Urgence clinique';
+}
+
+export interface Practitioner {
+  id: string;
+  name: string;
+  role: string;
+  specialty: string;
+  department: string;
+  phone?: string;
+  email?: string;
+  orderNumber?: string;
+  active: boolean;
 }
 
 export interface PractitionerThread {
