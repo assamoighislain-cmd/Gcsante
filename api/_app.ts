@@ -611,57 +611,70 @@ function clearRateLimit(ip: string): void {
   loginAttemptsByIp.delete(ip);
 }
 
-function issueSessionToken(user: SessionUser): {
-  token: string;
-  user: SessionUser;
-} {
+async function issueSessionToken(user: SessionUser): Promise<
+  | { ok: true; token: string; user: SessionUser }
+  | { ok: false; errorMessage: string }
+> {
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = Date.now() + SESSION_TTL_MS;
+
+  if (supabase) {
+    if (SUPABASE_KEY_HINT) {
+      return {
+        ok: false,
+        errorMessage: formatSupabaseWriteError(null, ''),
+      };
+    }
+    const { error } = await supabase.from('gcsante_sessions').upsert(
+      {
+        token_hash: hashSessionToken(token),
+        user_id: user.id,
+        user_json: user,
+        expires_at: expiresAt,
+      },
+      { onConflict: 'token_hash' }
+    );
+    if (error) {
+      console.error(
+        'Supabase session write failed:',
+        error.code || 'unknown',
+        error.message
+      );
+      return {
+        ok: false,
+        errorMessage: formatSupabaseWriteError(
+          error,
+          'Impossible d’ouvrir la session pour le moment.'
+        ),
+      };
+    }
+  }
+
   activeSessions.set(token, {
     user,
     expiresAt,
   });
-  if (supabase) {
-    void supabase
-      .from('gcsante_sessions')
-      .upsert(
-        {
-          token_hash: hashSessionToken(token),
-          user_id: user.id,
-          user_json: user,
-          expires_at: expiresAt,
-        },
-        { onConflict: 'token_hash' }
-      )
-      .then(({ error }) => {
-        if (error) {
-          console.warn('Supabase session write warning:', error.message);
-        }
-      });
-  }
-  return { token, user };
+  return { ok: true, token, user };
 }
 
-function revokeUserSessions(userId: string): void {
+async function revokeUserSessions(userId: string): Promise<void> {
   for (const [token, session] of activeSessions.entries()) {
     if (session.user.id === userId) {
       activeSessions.delete(token);
     }
   }
   if (supabase) {
-    void supabase
+    const { error } = await supabase
       .from('gcsante_sessions')
       .delete()
-      .eq('user_id', userId)
-      .then(({ error }) => {
-        if (error) {
-          console.warn('Supabase session revoke warning:', error.message);
-        }
-      });
+      .eq('user_id', userId);
+    if (error) {
+      console.warn('Supabase session revoke warning:', error.message);
+    }
   }
 }
 
-function syncUserSessions(record: ManagedUserRecord): void {
+async function syncUserSessions(record: ManagedUserRecord): Promise<void> {
   const nextUser: SessionUser = {
     id: record.id,
     email: record.email,
@@ -687,33 +700,29 @@ function syncUserSessions(record: ManagedUserRecord): void {
   }
   if (supabase) {
     if (!record.active) {
-      revokeUserSessions(record.id);
+      await revokeUserSessions(record.id);
     } else {
-      void supabase
+      const { error } = await supabase
         .from('gcsante_sessions')
         .update({ user_json: nextUser })
-        .eq('user_id', record.id)
-        .then(({ error }) => {
-          if (error) {
-            console.warn('Supabase session sync warning:', error.message);
-          }
-        });
+        .eq('user_id', record.id);
+      if (error) {
+        console.warn('Supabase session sync warning:', error.message);
+      }
     }
   }
 }
 
-function deleteSessionToken(token: string): void {
+async function deleteSessionToken(token: string): Promise<void> {
   activeSessions.delete(token);
   if (supabase) {
-    void supabase
+    const { error } = await supabase
       .from('gcsante_sessions')
       .delete()
-      .eq('token_hash', hashSessionToken(token))
-      .then(({ error }) => {
-        if (error) {
-          console.warn('Supabase session delete warning:', error.message);
-        }
-      });
+      .eq('token_hash', hashSessionToken(token));
+    if (error) {
+      console.warn('Supabase session delete warning:', error.message);
+    }
   }
 }
 
@@ -724,19 +733,24 @@ function extractBearerToken(req: Request): string | null {
   return token.length > 0 ? token : null;
 }
 
-async function getValidSessionAsync(
+type SessionLookupResult =
+  | { status: 'ok'; session: SessionRecord }
+  | { status: 'unauthorized' }
+  | { status: 'unavailable' };
+
+async function lookupSessionAsync(
   token: string | null
-): Promise<SessionRecord | null> {
-  if (!token) return null;
+): Promise<SessionLookupResult> {
+  if (!token) return { status: 'unauthorized' };
   const cached = activeSessions.get(token);
   if (cached) {
     if (Date.now() > cached.expiresAt) {
-      deleteSessionToken(token);
-      return null;
+      await deleteSessionToken(token);
+      return { status: 'unauthorized' };
     }
-    return cached;
+    return { status: 'ok', session: cached };
   }
-  if (!supabase) return null;
+  if (!supabase) return { status: 'unauthorized' };
 
   try {
     const tokenHash = hashSessionToken(token);
@@ -746,20 +760,26 @@ async function getValidSessionAsync(
       .eq('token_hash', tokenHash)
       .maybeSingle();
 
-    if (error || !data) return null;
+    if (error) {
+      console.warn('Supabase session lookup warning:', error.code || error.message);
+      return { status: 'unavailable' };
+    }
+    if (!data) return { status: 'unauthorized' };
+
     const expiresAt = Number(data.expires_at);
     if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
-      deleteSessionToken(token);
-      return null;
+      await deleteSessionToken(token);
+      return { status: 'unauthorized' };
     }
     const record: SessionRecord = {
       user: data.user_json as SessionUser,
       expiresAt,
     };
     activeSessions.set(token, record);
-    return record;
-  } catch {
-    return null;
+    return { status: 'ok', session: record };
+  } catch (err) {
+    console.warn('Supabase session lookup exception:', err);
+    return { status: 'unavailable' };
   }
 }
 
@@ -773,12 +793,18 @@ function requireAuth(
   next: NextFunction
 ): void {
   const token = extractBearerToken(req);
-  void getValidSessionAsync(token).then((session) => {
-    if (!session) {
+  void lookupSessionAsync(token).then((result) => {
+    if (result.status === 'unavailable') {
+      res.status(503).json({
+        error: 'Service de session temporairement indisponible. Réessayez.',
+      });
+      return;
+    }
+    if (result.status !== 'ok') {
       res.status(401).json({ error: 'Authentification requise.' });
       return;
     }
-    req.authSession = session;
+    req.authSession = result.session;
     next();
   });
 }
@@ -789,19 +815,25 @@ function requireAdmin(
   next: NextFunction
 ): void {
   const token = extractBearerToken(req);
-  void getValidSessionAsync(token).then((session) => {
-    if (!session) {
+  void lookupSessionAsync(token).then((result) => {
+    if (result.status === 'unavailable') {
+      res.status(503).json({
+        error: 'Service de session temporairement indisponible. Réessayez.',
+      });
+      return;
+    }
+    if (result.status !== 'ok') {
       res.status(401).json({ error: 'Authentification requise.' });
       return;
     }
-    if (session.user.role !== 'admin') {
+    if (result.session.user.role !== 'admin') {
       res.status(403).json({
         error:
           'Accès refusé. Seul l’administrateur peut gérer les comptes utilisateurs.',
       });
       return;
     }
-    req.authSession = session;
+    req.authSession = result.session;
     next();
   });
 }
@@ -933,7 +965,7 @@ export async function createApiApp(): Promise<Express> {
     persistAuthStore();
 
     clearRateLimit(ip);
-    const { token, user } = issueSessionToken({
+    const issued = await issueSessionToken({
       id: 'USR-ADMIN',
       email: normalizedEmail,
       fullName: 'Administrateur GCsanté',
@@ -943,7 +975,11 @@ export async function createApiApp(): Promise<Express> {
       service: 'all',
       counterLabel: 'Direction & Administration Générale',
     });
-    res.status(201).json({ token, user });
+    if (!issued.ok) {
+      res.status(500).json({ error: issued.errorMessage });
+      return;
+    }
+    res.status(201).json({ token: issued.token, user: issued.user });
   });
 
   // 3. Server-verified login for both Administrator and Admin-created user accounts
@@ -999,7 +1035,7 @@ export async function createApiApp(): Promise<Express> {
       }
 
       clearRateLimit(ip);
-      const { token, user } = issueSessionToken({
+      const issued = await issueSessionToken({
         id: 'USR-ADMIN',
         email: adminEmail,
         fullName: 'Administrateur GCsanté',
@@ -1009,7 +1045,11 @@ export async function createApiApp(): Promise<Express> {
         service: 'all',
         counterLabel: 'Direction & Administration Générale',
       });
-      res.json({ token, user });
+      if (!issued.ok) {
+        res.status(500).json({ error: issued.errorMessage });
+        return;
+      }
+      res.json({ token: issued.token, user: issued.user });
       return;
     }
 
@@ -1048,7 +1088,7 @@ export async function createApiApp(): Promise<Express> {
     }
 
     clearRateLimit(ip);
-    const { token, user } = issueSessionToken({
+    const issued = await issueSessionToken({
       id: matchedUser.id,
       email: matchedUser.email,
       fullName: matchedUser.fullName,
@@ -1062,25 +1102,35 @@ export async function createApiApp(): Promise<Express> {
           ? matchedUser.allowedStorageLocationIds
           : undefined,
     });
-    res.json({ token, user });
+    if (!issued.ok) {
+      res.status(500).json({ error: issued.errorMessage });
+      return;
+    }
+    res.json({ token: issued.token, user: issued.user });
   });
 
   // 4. Verify active Bearer session
   app.get('/api/auth/me', async (req: Request, res: Response) => {
     const token = extractBearerToken(req);
-    const session = await getValidSessionAsync(token);
-    if (!session) {
+    const result = await lookupSessionAsync(token);
+    if (result.status === 'unavailable') {
+      res.status(503).json({
+        error: 'Service de session temporairement indisponible. Réessayez.',
+      });
+      return;
+    }
+    if (result.status !== 'ok') {
       res.status(401).json({ error: 'Session expirée ou non authentifiée.' });
       return;
     }
-    res.json({ user: session.user });
+    res.json({ user: result.session.user });
   });
 
   // 5. Logout (revoke Bearer session)
-  app.post('/api/auth/logout', (req: Request, res: Response) => {
+  app.post('/api/auth/logout', async (req: Request, res: Response) => {
     const token = extractBearerToken(req);
     if (token) {
-      deleteSessionToken(token);
+      await deleteSessionToken(token);
     }
     res.json({ ok: true });
   });
@@ -1470,9 +1520,9 @@ export async function createApiApp(): Promise<Express> {
     managedUsers.set(updated.id, updated);
     persistAuthStore();
     if (passwordChanged || !updated.active) {
-      revokeUserSessions(updated.id);
+      await revokeUserSessions(updated.id);
     } else {
-      syncUserSessions(updated);
+      await syncUserSessions(updated);
     }
 
     res.json({ user: toPublicManagedUser(updated) });
@@ -1496,7 +1546,7 @@ export async function createApiApp(): Promise<Express> {
     }
     managedUsers.delete(id);
     persistAuthStore();
-    revokeUserSessions(id);
+    await revokeUserSessions(id);
     res.json({ ok: true });
   });
 

@@ -453,7 +453,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authSession]);
+  }, [authSession?.token, authSession?.user.role]);
 
   const [patients, setPatients] = useState<Patient[]>(() => {
     try {
