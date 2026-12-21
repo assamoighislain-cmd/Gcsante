@@ -13,6 +13,7 @@ import {
   Receipt,
   Search,
   ShieldCheck,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -52,6 +53,16 @@ function getNowLocalDateTimeInput(): string {
 
 function formatDateTimeDisplay(value: string): string {
   return value.replace('T', ' ').slice(0, 16);
+}
+
+function toDateTimeLocalInput(value: string): string {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+    return value.slice(0, 16);
+  }
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value)) {
+    return value.replace(' ', 'T').slice(0, 16);
+  }
+  return getNowLocalDateTimeInput();
 }
 
 function computeBmi(weightKg: number, heightCm?: number): string | null {
@@ -145,6 +156,12 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
 
   // Vitals sheet form & history
   const [editingVitals, setEditingVitals] = useState(false);
+  const [editingVitalIndex, setEditingVitalIndex] = useState<number | null>(
+    null
+  );
+  const [pendingDeleteVitalIndex, setPendingDeleteVitalIndex] = useState<
+    number | null
+  >(null);
   const [showVitalsHistory, setShowVitalsHistory] = useState(true);
   const [vitalsSavedMessage, setVitalsSavedMessage] = useState('');
   const [vBp, setVBp] = useState('120/80 mmHg');
@@ -194,20 +211,30 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   };
 
   // Vitals sheet helpers
+  const getPatientVitalsHistory = (p: Patient): VitalSigns[] =>
+    Array.isArray(p.vitalsHistory) ? p.vitalsHistory : [p.vitals];
+
   const handleOpenVitalsEditor = (p: Patient) => {
-    setVBp(p.vitals.bp || '120/80 mmHg');
-    setVHr(p.vitals.heartRate || 74);
-    setVTemp(p.vitals.temperature || 37.0);
-    setVSpo2(p.vitals.spo2 || 98);
+    setEditingVitalIndex(null);
+    setPendingDeleteVitalIndex(null);
+    const hasValidVitals = p.vitals && p.vitals.recordedAt !== 'Aucun relevé';
+    setVBp(hasValidVitals ? p.vitals.bp || '120/80 mmHg' : '120/80 mmHg');
+    setVHr(hasValidVitals ? p.vitals.heartRate || 74 : 74);
+    setVTemp(hasValidVitals ? p.vitals.temperature || 37.0 : 37.0);
+    setVSpo2(hasValidVitals ? p.vitals.spo2 || 98 : 98);
     setVRespRate(
-      typeof p.vitals.respiratoryRate === 'number'
+      hasValidVitals && typeof p.vitals.respiratoryRate === 'number'
         ? String(p.vitals.respiratoryRate)
         : '16'
     );
-    setVWeight(p.vitals.weight || 70);
-    setVHeight(typeof p.vitals.height === 'number' ? String(p.vitals.height) : '');
+    setVWeight(hasValidVitals ? p.vitals.weight || 70 : 70);
+    setVHeight(
+      hasValidVitals && typeof p.vitals.height === 'number'
+        ? String(p.vitals.height)
+        : ''
+    );
     setVGlucose(
-      typeof p.vitals.bloodGlucose === 'number'
+      hasValidVitals && typeof p.vitals.bloodGlucose === 'number'
         ? String(p.vitals.bloodGlucose)
         : ''
     );
@@ -216,6 +243,57 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     setVNotes('');
     setVitalsSavedMessage('');
     setEditingVitals(true);
+  };
+
+  const handleEditVitalRecord = (entry: VitalSigns, index: number) => {
+    setPendingDeleteVitalIndex(null);
+    setEditingVitalIndex(index);
+    setVBp(entry.bp || '120/80 mmHg');
+    setVHr(entry.heartRate || 0);
+    setVTemp(entry.temperature || 37.0);
+    setVSpo2(entry.spo2 || 98);
+    setVRespRate(
+      typeof entry.respiratoryRate === 'number'
+        ? String(entry.respiratoryRate)
+        : ''
+    );
+    setVWeight(entry.weight || 0);
+    setVHeight(typeof entry.height === 'number' ? String(entry.height) : '');
+    setVGlucose(
+      typeof entry.bloodGlucose === 'number' ? String(entry.bloodGlucose) : ''
+    );
+    setVRecordedAt(toDateTimeLocalInput(entry.recordedAt));
+    setVRecordedBy(entry.recordedBy || activeUserName);
+    setVNotes(entry.notes || '');
+    setVitalsSavedMessage('');
+    setEditingVitals(true);
+  };
+
+  const handleDeleteVitalRecord = (index: number) => {
+    if (!selectedPatient) return;
+    const existingHistory = getPatientVitalsHistory(selectedPatient);
+    const nextHistory = existingHistory.filter((_, i) => i !== index);
+    const emptyVitals: VitalSigns = {
+      bp: '—',
+      heartRate: 0,
+      temperature: 0,
+      spo2: 0,
+      weight: 0,
+      recordedAt: 'Aucun relevé',
+    };
+    onUpdatePatient({
+      ...selectedPatient,
+      vitals: nextHistory[0] || emptyVitals,
+      vitalsHistory: nextHistory,
+    });
+    setPendingDeleteVitalIndex(null);
+    if (editingVitalIndex === index) {
+      setEditingVitals(false);
+      setEditingVitalIndex(null);
+    } else if (editingVitalIndex !== null && index < editingVitalIndex) {
+      setEditingVitalIndex(editingVitalIndex - 1);
+    }
+    setVitalsSavedMessage('Relevé de constantes supprimé.');
   };
 
   const handleSaveVitals = (e: React.FormEvent) => {
@@ -238,21 +316,30 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
       ),
     };
 
-    const existingHistory =
-      Array.isArray(selectedPatient.vitalsHistory) &&
-      selectedPatient.vitalsHistory.length > 0
-        ? selectedPatient.vitalsHistory
-        : [selectedPatient.vitals];
+    const existingHistory = getPatientVitalsHistory(selectedPatient);
+    const isUpdate =
+      editingVitalIndex !== null &&
+      editingVitalIndex >= 0 &&
+      editingVitalIndex < existingHistory.length;
+
+    const nextHistory = isUpdate
+      ? existingHistory.map((item, i) =>
+          i === editingVitalIndex ? newEntry : item
+        )
+      : [newEntry, ...existingHistory];
 
     onUpdatePatient({
       ...selectedPatient,
-      vitals: newEntry,
-      vitalsHistory: [newEntry, ...existingHistory],
+      vitals: nextHistory[0] || newEntry,
+      vitalsHistory: nextHistory,
     });
     setEditingVitals(false);
+    setEditingVitalIndex(null);
     setShowVitalsHistory(true);
     setVitalsSavedMessage(
-      `Relevé de constantes enregistré le ${newEntry.recordedAt}.`
+      isUpdate
+        ? `Relevé de constantes du ${newEntry.recordedAt} modifié.`
+        : `Relevé de constantes enregistré le ${newEntry.recordedAt}.`
     );
   };
 
@@ -495,8 +582,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     vHeight.trim() ? Number(vHeight) : undefined
   );
   const vitalsHistoryList: VitalSigns[] = selectedPatient
-    ? Array.isArray(selectedPatient.vitalsHistory) &&
-      selectedPatient.vitalsHistory.length > 0
+    ? Array.isArray(selectedPatient.vitalsHistory)
       ? selectedPatient.vitalsHistory
       : [selectedPatient.vitals]
     : [];
@@ -602,6 +688,8 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                     onClick={() => {
                       setSelectedPatientId(p.id);
                       setEditingVitals(false);
+                      setEditingVitalIndex(null);
+                      setPendingDeleteVitalIndex(null);
                       setVitalsSavedMessage('');
                       setShowInsuranceHistory(false);
                     }}
@@ -780,7 +868,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                     <div className="flex items-center justify-between border-b border-teal-100 pb-2">
                       <div>
                         <h4 className="text-xs font-bold text-slate-900">
-                          Nouveau relevé — Fiche de saisie des constantes
+                          {editingVitalIndex !== null
+                            ? 'Modifier le relevé de constantes'
+                            : 'Nouveau relevé — Fiche de saisie des constantes'}
                         </h4>
                         <p className="text-[11px] text-slate-600">
                           Patient : {selectedPatient.fullName} ({selectedPatient.id})
@@ -953,7 +1043,10 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                     <div className="flex items-center justify-end gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => setEditingVitals(false)}
+                        onClick={() => {
+                          setEditingVitals(false);
+                          setEditingVitalIndex(null);
+                        }}
                         className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md cursor-pointer"
                       >
                         Annuler
@@ -962,7 +1055,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                         type="submit"
                         className="px-4 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
                       >
-                        Enregistrer la fiche de constantes
+                        {editingVitalIndex !== null
+                          ? 'Enregistrer les modifications'
+                          : 'Enregistrer la fiche de constantes'}
                       </button>
                     </div>
                   </form>
@@ -975,7 +1070,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                       Pression Art.
                     </span>
                     <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                      {selectedPatient.vitals.bp}
+                      {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                        ? '—'
+                        : selectedPatient.vitals.bp}
                     </span>
                   </div>
                   <div className="p-3">
@@ -983,7 +1080,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                       Pouls
                     </span>
                     <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                      {selectedPatient.vitals.heartRate} bpm
+                      {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                        ? '—'
+                        : `${selectedPatient.vitals.heartRate} bpm`}
                     </span>
                   </div>
                   <div className="p-3">
@@ -997,7 +1096,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                           : 'text-slate-900'
                       }`}
                     >
-                      {selectedPatient.vitals.temperature.toFixed(1)} °C
+                      {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                        ? '—'
+                        : `${selectedPatient.vitals.temperature.toFixed(1)} °C`}
                     </span>
                   </div>
                   <div className="p-3">
@@ -1005,7 +1106,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                       SpO2
                     </span>
                     <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                      {selectedPatient.vitals.spo2} %
+                      {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                        ? '—'
+                        : `${selectedPatient.vitals.spo2} %`}
                     </span>
                   </div>
                   <div className="p-3">
@@ -1013,10 +1116,13 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                       Poids {selectedPatient.vitals.height ? '/ Taille' : ''}
                     </span>
                     <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                      {selectedPatient.vitals.weight} kg
-                      {selectedPatient.vitals.height
-                        ? ` · ${selectedPatient.vitals.height}cm`
-                        : ''}
+                      {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                        ? '—'
+                        : `${selectedPatient.vitals.weight} kg${
+                            selectedPatient.vitals.height
+                              ? ` · ${selectedPatient.vitals.height}cm`
+                              : ''
+                          }`}
                     </span>
                   </div>
                   <div className="p-3">
@@ -1037,7 +1143,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 </div>
 
                 {/* Vitals History Table */}
-                {showVitalsHistory && vitalsHistoryList.length > 0 && (
+                {showVitalsHistory && (
                   <div className="border border-slate-200 rounded-lg overflow-hidden">
                     <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                       <span className="text-[11px] font-semibold text-slate-700">
@@ -1047,59 +1153,122 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                         {vitalsHistoryList.length} relevé(s)
                       </span>
                     </div>
-                    <div className="overflow-x-auto max-h-48 overflow-y-auto">
-                      <table className="w-full text-left border-collapse text-xs">
-                        <thead className="bg-slate-50/70 text-[11px] text-slate-500 sticky top-0">
-                          <tr>
-                            <th className="py-1.5 px-3 font-medium">
-                              Date / Heure
-                            </th>
-                            <th className="py-1.5 px-2 font-medium">TA</th>
-                            <th className="py-1.5 px-2 font-medium">Pouls</th>
-                            <th className="py-1.5 px-2 font-medium">Temp.</th>
-                            <th className="py-1.5 px-2 font-medium">SpO2</th>
-                            <th className="py-1.5 px-2 font-medium">Poids</th>
-                            <th className="py-1.5 px-2 font-medium">Agent</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {vitalsHistoryList.map((entry, idx) => (
-                            <tr
-                              key={`${entry.recordedAt}-${idx}`}
-                              className="hover:bg-slate-50"
-                            >
-                              <td className="py-1.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                                {entry.recordedAt}
-                              </td>
-                              <td className="py-1.5 px-2 font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                                {entry.bp}
-                              </td>
-                              <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
-                                {entry.heartRate}
-                              </td>
-                              <td
-                                className={`py-1.5 px-2 font-mono tabular-nums ${
-                                  entry.temperature >= 38
-                                    ? 'text-red-700 font-semibold'
-                                    : 'text-slate-700'
-                                }`}
-                              >
-                                {entry.temperature.toFixed(1)}°C
-                              </td>
-                              <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
-                                {entry.spo2}%
-                              </td>
-                              <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
-                                {entry.weight} kg
-                              </td>
-                              <td className="py-1.5 px-2 text-slate-600 truncate max-w-[140px]">
-                                {entry.recordedBy || '—'}
-                              </td>
+                    {vitalsHistoryList.length === 0 ? (
+                      <div className="px-4 py-5 text-center text-xs text-slate-500">
+                        Aucun relevé enregistré pour ce patient. Cliquez sur «
+                        Enregistrer des constantes » pour créer une fiche.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="bg-slate-50/70 text-[11px] text-slate-500 sticky top-0">
+                            <tr>
+                              <th className="py-1.5 px-3 font-medium">
+                                Date / Heure
+                              </th>
+                              <th className="py-1.5 px-2 font-medium">TA</th>
+                              <th className="py-1.5 px-2 font-medium">Pouls</th>
+                              <th className="py-1.5 px-2 font-medium">Temp.</th>
+                              <th className="py-1.5 px-2 font-medium">SpO2</th>
+                              <th className="py-1.5 px-2 font-medium">Poids</th>
+                              <th className="py-1.5 px-2 font-medium">Agent</th>
+                              <th className="py-1.5 px-3 text-right font-medium">
+                                Actions
+                              </th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {vitalsHistoryList.map((entry, idx) => (
+                              <tr
+                                key={`${entry.recordedAt}-${idx}`}
+                                className={
+                                  editingVitalIndex === idx
+                                    ? 'bg-teal-50/70'
+                                    : 'hover:bg-slate-50'
+                                }
+                              >
+                                <td className="py-1.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                                  {entry.recordedAt}
+                                </td>
+                                <td className="py-1.5 px-2 font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                                  {entry.bp}
+                                </td>
+                                <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
+                                  {entry.heartRate}
+                                </td>
+                                <td
+                                  className={`py-1.5 px-2 font-mono tabular-nums ${
+                                    entry.temperature >= 38
+                                      ? 'text-red-700 font-semibold'
+                                      : 'text-slate-700'
+                                  }`}
+                                >
+                                  {entry.temperature.toFixed(1)}°C
+                                </td>
+                                <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
+                                  {entry.spo2}%
+                                </td>
+                                <td className="py-1.5 px-2 font-mono tabular-nums text-slate-700">
+                                  {entry.weight} kg
+                                </td>
+                                <td className="py-1.5 px-2 text-slate-600 truncate max-w-[120px]">
+                                  {entry.recordedBy || '—'}
+                                </td>
+                                <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                                  {pendingDeleteVitalIndex === idx ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleDeleteVitalRecord(idx)
+                                        }
+                                        className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer"
+                                      >
+                                        Confirmer
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPendingDeleteVitalIndex(null)
+                                        }
+                                        className="px-2 py-0.5 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
+                                      >
+                                        Annuler
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleEditVitalRecord(entry, idx)
+                                        }
+                                        title="Modifier ce relevé"
+                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded cursor-pointer"
+                                      >
+                                        <Edit3 className="w-3 h-3" />
+                                        Modifier
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPendingDeleteVitalIndex(idx)
+                                        }
+                                        title="Supprimer ce relevé"
+                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        Supprimer
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
