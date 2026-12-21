@@ -160,6 +160,29 @@ export interface Patient {
   }[];
 }
 
+export type AdmissionDepartment =
+  | 'Médecine Générale'
+  | 'Pédiatrie'
+  | 'Gynécologie-Obstétrique'
+  | 'Cardiologie'
+  | 'Chirurgie'
+  | 'Urgences'
+  | 'Réanimation'
+  | 'Laboratoire & Imagerie';
+
+export interface AdmissionServiceStay {
+  id: string;
+  department: AdmissionDepartment;
+  roomBed: string;
+  attendingDoctor: string;
+  entryDate: string; // YYYY-MM-DD
+  entryTime: string; // HH:mm
+  exitDate?: string; // YYYY-MM-DD
+  exitTime?: string; // HH:mm
+  status: 'En cours' | 'Sortie validée' | 'Transféré';
+  notes?: string;
+}
+
 export interface Admission {
   id: string;
   patientId: string;
@@ -170,12 +193,7 @@ export interface Admission {
   admissionDate: string;
   admissionTime: string;
   type: 'Hospitalisation' | 'Urgence' | 'Observation' | 'Ambulatoire';
-  department:
-    | 'Médecine Générale'
-    | 'Pédiatrie'
-    | 'Gynécologie-Obstétrique'
-    | 'Cardiologie'
-    | 'Chirurgie';
+  department: AdmissionDepartment;
   roomBed: string;
   attendingDoctor: string;
   reason: string;
@@ -191,6 +209,7 @@ export interface Admission {
   emergencyContact: string;
   status: 'En cours' | 'Sortie validée' | 'Transféré';
   dischargeDate?: string;
+  serviceStays?: AdmissionServiceStay[];
   notes: string;
 }
 

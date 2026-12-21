@@ -1432,11 +1432,18 @@ export default function App() {
         }))
       );
       setAdmissions((prev) =>
-        prev.map((adm) =>
-          adm.attendingDoctor === previousName
-            ? { ...adm, attendingDoctor: updated.name }
-            : adm
-        )
+        prev.map((adm) => ({
+          ...adm,
+          attendingDoctor:
+            adm.attendingDoctor === previousName
+              ? updated.name
+              : adm.attendingDoctor,
+          serviceStays: adm.serviceStays?.map((stay) =>
+            stay.attendingDoctor === previousName
+              ? { ...stay, attendingDoctor: updated.name }
+              : stay
+          ),
+        }))
       );
       setAppointments((prev) =>
         prev.map((app) =>
@@ -1485,11 +1492,13 @@ export default function App() {
   // Admission Handlers
   const handleAddAdmission = (newAdmission: Admission) => {
     setAdmissions((prev) => [newAdmission, ...prev]);
-    setPatients((prev) =>
-      prev.map((p) =>
-        p.id === newAdmission.patientId ? { ...p, status: 'Hospitalisé' } : p
-      )
-    );
+    if (newAdmission.status === 'En cours') {
+      setPatients((prev) =>
+        prev.map((p) =>
+          p.id === newAdmission.patientId ? { ...p, status: 'Hospitalisé' } : p
+        )
+      );
+    }
     setMonthlyStats((prev) =>
       prev.map((m, idx) =>
         idx === prev.length - 1 ? { ...m, admissions: m.admissions + 1 } : m
@@ -1497,30 +1506,65 @@ export default function App() {
     );
   };
 
+  const handleUpdateAdmission = (updated: Admission) => {
+    setAdmissions((prev) => {
+      const nextAdmissions = prev.map((a) =>
+        a.id === updated.id ? updated : a
+      );
+      const stillHospitalized = nextAdmissions.some(
+        (a) => a.patientId === updated.patientId && a.status === 'En cours'
+      );
+      setPatients((prevPatients) =>
+        prevPatients.map((p) => {
+          if (p.id !== updated.patientId) return p;
+          if (stillHospitalized) return { ...p, status: 'Hospitalisé' };
+          return p.status === 'Hospitalisé' ? { ...p, status: 'Actif' } : p;
+        })
+      );
+      return nextAdmissions;
+    });
+  };
+
   const handleUpdateAdmissionStatus = (
     admissionId: string,
-    status: Admission['status']
+    status: Admission['status'],
+    dischargeDateTime?: string
   ) => {
     const target = admissions.find((a) => a.id === admissionId);
-    setAdmissions((prev) =>
-      prev.map((a) =>
-        a.id === admissionId
-          ? {
-              ...a,
-              status,
-              dischargeDate:
-                status === 'Sortie validée' ? '2026-11-03 11:00' : a.dischargeDate,
-            }
-          : a
-      )
-    );
-    if (target && status === 'Sortie validée') {
-      setPatients((prev) =>
-        prev.map((p) =>
-          p.id === target.patientId ? { ...p, status: 'Actif' } : p
-        )
-      );
-    }
+    if (!target) return;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const defaultDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+      now.getDate()
+    )}`;
+    const defaultTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const resolvedDateTime =
+      dischargeDateTime?.trim() || `${defaultDate} ${defaultTime}`;
+    const [resolvedExitDate, resolvedExitTime] = resolvedDateTime.split(' ');
+
+    const updatedStays = target.serviceStays?.map((stay) => {
+      if (status === 'Sortie validée' && stay.status === 'En cours') {
+        return {
+          ...stay,
+          status: 'Sortie validée' as const,
+          exitDate: stay.exitDate || resolvedExitDate || defaultDate,
+          exitTime: stay.exitTime || resolvedExitTime || defaultTime,
+        };
+      }
+      return stay;
+    });
+
+    handleUpdateAdmission({
+      ...target,
+      status,
+      dischargeDate:
+        status === 'Sortie validée'
+          ? resolvedDateTime
+          : status === 'En cours'
+          ? undefined
+          : target.dischargeDate,
+      serviceStays: updatedStays,
+    });
   };
 
   // Appointment Handlers
@@ -2939,6 +2983,7 @@ export default function App() {
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onAddAdmission={handleAddAdmission}
+                onUpdateAdmission={handleUpdateAdmission}
                 onUpdateAdmissionStatus={handleUpdateAdmissionStatus}
               />
             )}
