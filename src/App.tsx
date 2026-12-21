@@ -87,6 +87,10 @@ import { MessagingModule } from './components/MessagingModule';
 import { UsersManagementModule } from './components/UsersManagementModule';
 import { DoctorsManagementModule } from './components/DoctorsManagementModule';
 import { SettingsModule } from './components/SettingsModule';
+import {
+  applyPrintLayoutRules,
+  resolveDocumentLayout,
+} from './utils/documentLayoutEngine';
 
 const STORAGE_KEY = 'gcsante_clinical_state_v3';
 
@@ -1153,31 +1157,11 @@ export default function App() {
           // ignore transient errors
         });
     }, 1000);
-  }, [
-    authSession,
-    patients,
-    insuranceProviders,
-    practitioners,
-    admissions,
-    appointments,
-    invoices,
-    receipts,
-    storageLocations,
-    medicationCatalog,
-    pharmacySuppliers,
-    goodsReceipts,
-    stockTransfers,
-    stockInventories,
-    monthlyStockClosings,
-    manualStockMovements,
-    medications,
-    pharmacyInvoices,
-    pharmacyReceipts,
-    dispensations,
-    threads,
-    monthlyStats,
-    documentHeaderConfig,
-  ]);
+  }, [authSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, dispensations, threads, monthlyStats, documentHeaderConfig]);
+
+  useEffect(() => {
+    applyPrintLayoutRules(resolveDocumentLayout(documentHeaderConfig));
+  }, [documentHeaderConfig]);
 
   const allowedNavIds: NavigationTab[] =
     activeUser.userRole === 'admin'

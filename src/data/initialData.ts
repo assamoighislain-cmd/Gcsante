@@ -151,6 +151,19 @@ export const INITIAL_DOCUMENT_HEADER_CONFIG: DocumentHeaderConfig = {
   showMinistryLine: true,
   showLogoBadge: true,
   logoAcronym: 'GC',
+  layout: {
+    paperFormat: 'A4',
+    orientation: 'portrait',
+    marginTopMm: 12,
+    marginRightMm: 12,
+    marginBottomMm: 12,
+    marginLeftMm: 12,
+    fontScale: 100,
+    accentTheme: 'teal',
+    headerAlignment: 'split',
+    showBorderFrame: true,
+    showPageNumber: true,
+  },
 };
 
 export const INITIAL_INSURANCE_PROVIDERS: InsuranceProvider[] = [

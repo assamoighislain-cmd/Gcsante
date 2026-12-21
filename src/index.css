@@ -38,11 +38,22 @@
     background: #ffffff !important;
     color: #0f172a !important;
     box-shadow: none !important;
-    border: none !important;
-    padding: 0 !important;
     margin: 0 !important;
   }
+  #printable-document .print\:hidden,
+  #printable-document .no-print,
   .no-print {
     display: none !important;
+  }
+  #printable-document table {
+    border-collapse: collapse;
+    width: 100%;
+  }
+  #printable-document thead {
+    display: table-header-group;
+  }
+  #printable-document tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

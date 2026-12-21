@@ -76,6 +76,24 @@ export interface ActiveUserProfile {
   allowedStorageLocationIds?: string[];
 }
 
+export type DocumentPaperFormat = 'A4' | 'A5' | '80mm';
+export type DocumentOrientation = 'portrait' | 'landscape';
+export type DocumentAccentTheme = 'teal' | 'blue' | 'slate' | 'emerald';
+
+export interface DocumentLayoutConfig {
+  paperFormat: DocumentPaperFormat;
+  orientation: DocumentOrientation;
+  marginTopMm: number;
+  marginRightMm: number;
+  marginBottomMm: number;
+  marginLeftMm: number;
+  fontScale: 90 | 100 | 110;
+  accentTheme: DocumentAccentTheme;
+  headerAlignment: 'split' | 'centered';
+  showBorderFrame: boolean;
+  showPageNumber: boolean;
+}
+
 export interface DocumentHeaderConfig {
   ministryHeader: string;
   facilityName: string;
@@ -92,6 +110,7 @@ export interface DocumentHeaderConfig {
   showMinistryLine: boolean;
   showLogoBadge: boolean;
   logoAcronym: string;
+  layout?: DocumentLayoutConfig;
 }
 
 export interface InsuranceProvider {
