@@ -576,16 +576,9 @@ export const PharmacyStockTransferView: React.FC<
           {/* 1. Trajet Dépôt Source -> Dépôt Destination */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  1. Dépôts & Informations du Mouvement
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Choisissez le dépôt d’origine et le dépôt de destination, puis
-                  ajoutez un ou plusieurs médicaments à transférer dans le même
-                  bon.
-                </p>
-              </div>
+              <h2 className="text-sm font-bold text-slate-900">
+                1. Dépôts & date
+              </h2>
               {canSwapLocations && (
                 <button
                   type="button"
@@ -694,18 +687,9 @@ export const PharmacyStockTransferView: React.FC<
           {/* 2. Sélection & Ajout de un ou plusieurs médicaments */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  2. Ajouter des Médicaments au Mouvement
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Recherchez dans le stock de{' '}
-                  <span className="font-semibold text-slate-700">
-                    {sourceLocation}
-                  </span>{' '}
-                  et ajoutez autant de lignes que nécessaire.
-                </p>
-              </div>
+              <h2 className="text-sm font-bold text-slate-900">
+                2. Médicaments à transférer
+              </h2>
               <span className="text-xs text-slate-500 tabular-nums">
                 {draftItems.length} médicament(s) · {draftTotalQuantity} unité(s)
               </span>

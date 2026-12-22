@@ -208,49 +208,18 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500">
-            Médicaments au catalogue
-          </p>
-          <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-            {medicationCatalog.length}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500">
-            Avec autres types de prix
-          </p>
-          <p className="text-2xl font-bold text-teal-800 font-mono tabular-nums mt-1">
-            {multiTierCount}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500">
-            Libellés de tarifs actifs
-          </p>
-          <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-            {distinctLabels.length}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-1 truncate">
-            {distinctLabels.join(' · ')}
-          </p>
-        </div>
-      </div>
-
+    <div className="space-y-4">
       {/* Main Card */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Tag className="w-4 h-4 text-teal-700" />
-              Gestion des Types de Prix de Vente ({filteredCatalog.length})
+          <div className="flex items-center gap-2 text-sm">
+            <Tag className="w-4 h-4 text-teal-700 shrink-0" />
+            <h2 className="font-bold text-slate-900">
+              Tarifs ({filteredCatalog.length})
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Seul le <strong>Prix Catalogue</strong> est défini par défaut. Les autres types de prix sont secondaires et ne sont jamais par défaut.
-            </p>
+            <span className="text-xs text-slate-500 tabular-nums">
+              · {multiTierCount} multi-tarifs
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -306,9 +275,9 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
                 <th className="py-3 px-4">Code CIP</th>
-                <th className="py-3 px-4">Médicament & Forme</th>
-                <th className="py-3 px-4">Prix Catalogue (Par défaut)</th>
-                <th className="py-3 px-4">Autres types de prix (Secondaires)</th>
+                <th className="py-3 px-4">Médicament</th>
+                <th className="py-3 px-4">Prix Catalogue</th>
+                <th className="py-3 px-4">Autres tarifs</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>

@@ -1175,40 +1175,21 @@ export const PharmacyMonthlyClosingView: React.FC<
           {/* End-of-Month Closing Footer Panel */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <h2 className="text-sm font-bold text-slate-900">
-                  Validation de fin de mois — Clôture de {activeMonthLabel}
+                  Clôture de {activeMonthLabel}
                 </h2>
-                <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
-                  En clôturant <strong>{activeMonthLabel}</strong>
-                  {currentTotals.lossUnits > 0 ? (
+                <p className="text-xs text-slate-600 tabular-nums">
+                  Stock final : <strong className="font-mono">{currentTotals.finalUnits} u.</strong> ·{' '}
+                  <strong className="font-mono">{formatCFA(currentTotals.finalValue)}</strong>
+                  {currentTotals.lossUnits > 0 && (
                     <>
-                      , les{' '}
+                      {' '}· Pertes :{' '}
                       <strong className="font-mono text-red-700">
-                        {currentTotals.lossUnits} unité(s) de perte
-                      </strong>{' '}
-                      (
-                      <strong className="font-mono text-red-700">
-                        {formatCFA(currentTotals.lossValue)}
+                        {currentTotals.lossUnits} u. ({formatCFA(currentTotals.lossValue)})
                       </strong>
-                      ) sont définitivement déduites du stock, et le stock final
-                      net de{' '}
-                    </>
-                  ) : (
-                    <>
-                      , le stock final de chaque médicament et dépôt (
                     </>
                   )}
-                  <strong className="font-mono">
-                    {currentTotals.finalUnits} u.
-                  </strong>{' '}
-                  ·{' '}
-                  <strong className="font-mono">
-                    {formatCFA(currentTotals.finalValue)}
-                  </strong>
-                  {currentTotals.lossUnits === 0 && ')'} est archivé et reporté
-                  automatiquement comme{' '}
-                  <strong>Stock Initial de {nextMonthLabel}</strong>.
                 </p>
               </div>
               <button

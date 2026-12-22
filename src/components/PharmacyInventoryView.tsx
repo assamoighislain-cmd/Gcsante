@@ -419,13 +419,8 @@ export const PharmacyInventoryView: React.FC<PharmacyInventoryViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="pb-3 border-b border-slate-100">
               <h2 className="text-sm font-bold text-slate-900">
-                1. Périmètre & Paramètres de l’Inventaire
+                1. Paramètres de l’inventaire
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Sélectionnez le dépôt à inventorier, saisissez les quantités
-                physiques comptées en rayon puis validez pour calculer les
-                écarts et régulariser les stocks.
-              </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

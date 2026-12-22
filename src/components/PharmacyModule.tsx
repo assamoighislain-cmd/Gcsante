@@ -272,12 +272,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     }
   }, [activeSubTab]);
 
-  const [billPatientId, setBillPatientId] = useState<string>(
-    patients[0]?.id || ''
-  );
-  const [patientSearchInput, setPatientSearchInput] = useState<string>(
-    patients[0] ? `${patients[0].fullName} (${patients[0].id})` : ''
-  );
+  const [billPatientId, setBillPatientId] = useState<string>('');
+  const [patientSearchInput, setPatientSearchInput] = useState<string>('');
   const [patientDropdownOpen, setPatientDropdownOpen] = useState<boolean>(false);
   const [showPatientBarcodeModal, setShowPatientBarcodeModal] =
     useState<boolean>(false);
@@ -291,15 +287,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     null
   );
 
-  const [billPrescriber, setBillPrescriber] = useState<string>(
-    () => activePractitioners[0]?.name || practitioners[0]?.name || ''
-  );
-  const [prescriberSearchInput, setPrescriberSearchInput] = useState<string>(
-    () => {
-      const first = activePractitioners[0] || practitioners[0];
-      return first ? `${first.name} — ${first.specialty}` : '';
-    }
-  );
+  const [billPrescriber, setBillPrescriber] = useState<string>('');
+  const [prescriberSearchInput, setPrescriberSearchInput] = useState<string>('');
   const [prescriberDropdownOpen, setPrescriberDropdownOpen] =
     useState<boolean>(false);
 
@@ -499,9 +488,19 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
 
   // Click-outside refs for the 3 search-on-type comboboxes
   const patientBoxRef = useRef<HTMLDivElement>(null);
+  const patientInputRef = useRef<HTMLInputElement>(null);
   const prescriberBoxRef = useRef<HTMLDivElement>(null);
   const medBoxRef = useRef<HTMLDivElement>(null);
   const medInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (activeSubTab === 'facturation' && facturationViewMode === 'nouveau') {
+      const timer = window.setTimeout(() => {
+        patientInputRef.current?.focus();
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeSubTab, facturationViewMode]);
   const suppressNextMedFocusRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -583,8 +582,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     );
   });
 
-  const selectedPatientForBilling =
-    patients.find((p) => p.id === billPatientId) || patients[0];
+  const selectedPatientForBilling = billPatientId
+    ? patients.find((p) => p.id === billPatientId)
+    : undefined;
   const currentlySelectedMed = validDispensableMeds.find(
     (m) => m.id === selectedMedId
   );
@@ -661,6 +661,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
 
   const handlePatientSearchChange = (value: string) => {
     setPatientSearchInput(value);
+    if (!value.trim()) {
+      setBillPatientId('');
+    }
     setPatientDropdownOpen(true);
     setPatientScanFeedback(null);
 
@@ -927,15 +930,26 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
 
   const handleOpenNewInvoice = () => {
     setEditingDraftInvoiceId(null);
+    setBillPatientId('');
+    setPatientSearchInput('');
+    setPatientDropdownOpen(false);
+    setBillPrescriber('');
+    setPrescriberSearchInput('');
+    setPrescriberDropdownOpen(false);
     setDraftMedItems([]);
     setSelectedMedId('');
+    setSelectedPriceTierId('');
     setMedSearchInput('');
+    setMedDropdownOpen(false);
     setMedQuantityInput('1');
     setMedPosology('');
     setMultiStockFeedback(null);
     setPatientScanFeedback(null);
     setFacturationNotice(null);
     setFacturationViewMode('nouveau');
+    window.setTimeout(() => {
+      patientInputRef.current?.focus();
+    }, 0);
   };
 
   const handleEditDraftInvoice = (inv: PharmacyInvoice) => {
@@ -1076,11 +1090,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       id: existingDraft?.id || getNextPharmacyInvoiceId(),
       patientId: selectedPatientForBilling.id,
       patientName: selectedPatientForBilling.fullName,
-      prescriberName:
-        billPrescriber.trim() ||
-        activePractitioners[0]?.name ||
-        practitioners[0]?.name ||
-        '',
+      prescriberName: billPrescriber.trim(),
       billingAgentName: billingAgent,
       createdAt: existingDraft?.createdAt || nowStr,
       items: draftMedItems,
@@ -1906,176 +1916,33 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     null;
 
   return (
-    <div className="space-y-6">
-      {/* Contextual Header per Sub-menu (Strict Separation between Facturation & Caisse) */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b border-slate-200">
-        <div>
-          {activeSubTab === 'facturation' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Service Facturation des Médicaments
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                {facturationViewMode === 'journal'
-                  ? 'Journal des Factures Pharmacie'
-                  : 'Nouvelle Facture de Médicaments'}
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                {facturationViewMode === 'journal'
-                  ? 'Consultez l’ensemble des factures émises, filtrez par statut, période, code patient ou code barre, et créez une nouvelle facture.'
-                  : 'Saisie d’ordonnance avec recherche patient (code patient / code barre), prescripteur et médicament, prélèvement multi-stocks et transmission à la Caisse Pharmacie.'}
-              </p>
-            </>
-          )}
-          {activeSubTab === 'caisse' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Service Caisse Pharmacie (Guichet d’Encaissement Exclusif)
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Caisse Pharmacie — Règlement des Factures & Reçus
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Ce guichet est strictement réservé à l’encaissement des factures émises par le Service Facturation et à la délivrance des reçus (aucune création de facture en caisse).
-              </p>
-            </>
-          )}
-          {activeSubTab === 'bon_reception' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Approvisionnement & Réception Fournisseurs
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Bons de Réception & Tarifs Fournisseurs
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Réception des commandes fournisseurs avec prix d’achat spécifiques par grossiste, entrée automatique en stock et impression officielle.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'mouvement_stock' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Transferts Inter-Dépôts
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Mouvement Dépôt vers Dépôt (Multi-Médicaments)
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Transférez un ou plusieurs médicaments d’un dépôt source vers un dépôt destination avec mise à jour automatique des stocks et bon de mouvement imprimable.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'inventaire_stock' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Contrôle & Régularisation des Stocks
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Inventaire du Stock Physique & Écarts
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Comparez le stock théorique au comptage physique par dépôt et par lot, valorisez les écarts et éditez le Procès-Verbal d’inventaire en PDF.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'cloture_mensuelle' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Clôture Mensuelle & Report Automatique
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Clôture de Fin de Mois — Stock Final → Stock Initial
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Chaque fin de mois, le stock final clôturé du mois précédent devient automatiquement le stock initial du mois suivant, avec suivi des entrées, sorties et état PDF.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'journal_mouvements' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Traçabilité & Contrôle des Flux de Stock
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Journal des Mouvements de Stock
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Suivez par période et par lieu de stockage chaque entrée et sortie (Type mouvement, Stock initial, Quantité entrée, Quantité sortie, Stock final) avec export PDF et Excel.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'synthese_ventes' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Analyse Commerciale & Consommation
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Synthèse des Médicaments Vendus
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Récapitulatif par période et par lieu de stockage des quantités vendues, chiffre d’affaires, coût d’achat et marge brute par spécialité.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'etat_stock' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Suivi des Lots & Alertes
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                État du Stock, Péremptions & Historique de Délivrance
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Suivi en temps réel des lots par lieu de stockage, alertes de péremption et journal des délivrances.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'liste_medicaments' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Référentiel & Catalogue
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Liste des Médicaments
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Création, modification et consultation des spécialités pharmaceutiques du centre GCsanté.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'types_prix' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Grille Tarifaire
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Types de prix de vente
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Seul le Prix Catalogue est défini par défaut ; les autres types de prix (Assuré, Mutualiste, Urgences, Social) sont optionnels et non par défaut.
-              </p>
-            </>
-          )}
-          {activeSubTab === 'lieux_stockage' && (
-            <>
-              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
-                Pharmacie · Dépôts & Magasins
-              </span>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-                Lieux de Stockage des Médicaments
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Gestion des dépôts (Dispensaire, Urgences, Réserve Centrale, Chambre Froide, Hospitalisation) et répartition des lots.
-              </p>
-            </>
-          )}
+    <div className="space-y-4">
+      {/* Contextual Header per Sub-menu */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3.5 border-b border-slate-200">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">
+            {activeSubTab === 'facturation' &&
+              (facturationViewMode === 'journal'
+                ? 'Facturation Pharmacie'
+                : 'Nouvelle facture')}
+            {activeSubTab === 'caisse' && 'Caisse Pharmacie'}
+            {activeSubTab === 'bon_reception' && 'Bons de réception'}
+            {activeSubTab === 'mouvement_stock' && 'Mouvements inter-dépôts'}
+            {activeSubTab === 'inventaire_stock' && 'Inventaire du stock'}
+            {activeSubTab === 'cloture_mensuelle' && 'Clôture mensuelle'}
+            {activeSubTab === 'journal_mouvements' && 'Journal des mouvements'}
+            {activeSubTab === 'synthese_ventes' && 'Synthèse des ventes'}
+            {activeSubTab === 'etat_stock' && 'État du stock'}
+            {activeSubTab === 'liste_medicaments' && 'Liste des médicaments'}
+            {activeSubTab === 'types_prix' && 'Types de prix'}
+            {activeSubTab === 'lieux_stockage' && 'Lieux de stockage'}
+          </h1>
         </div>
 
-        {/* Contextual Action Buttons (Never shown on Caisse screen) */}
+        {/* Contextual Action Buttons */}
         {activeSubTab === 'caisse' ? (
-          <div className="px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs text-slate-700 font-medium whitespace-nowrap shrink-0">
-            Poste Encaissement seul · {pendingPharmacyInvoices.length} facture(s) en attente
+          <div className="text-xs text-slate-600 font-medium tabular-nums whitespace-nowrap shrink-0">
+            {pendingPharmacyInvoices.length} facture(s) en attente
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
@@ -2171,54 +2038,61 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
           )}
 
           {facturationViewMode === 'journal' ? (
-            <div className="space-y-5">
-              {/* Synthèse chiffrée du Journal des factures */}
-              <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
-                <div className="p-4">
-                  <span className="text-xs font-medium text-slate-500">
-                    Non validées (Brouillons)
+            <div className="space-y-4">
+              {/* Synthèse chiffrée du Journal */}
+              <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 sm:divide-x divide-slate-200">
+                <div className="px-4 py-3">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Brouillons
                   </span>
-                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-800 mt-1">
-                    {journalDraftInvoices.length}
-                  </div>
-                  <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
-                    Modifiables · Supprimables ({formatCFA(journalDraftAmount)})
+                  <div className="flex items-baseline justify-between gap-2 mt-0.5">
+                    <span className="text-lg font-bold font-mono tabular-nums text-slate-800">
+                      {journalDraftInvoices.length}
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {formatCFA(journalDraftAmount)}
+                    </span>
                   </div>
                 </div>
-                <div className="p-4">
-                  <span className="text-xs font-medium text-slate-500">
-                    Validées · En attente Caisse
+                <div className="px-4 py-3">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    En attente Caisse
                   </span>
-                  <div className="text-2xl font-bold font-mono tabular-nums text-amber-700 mt-1">
-                    {journalPendingInvoices.length}
-                  </div>
-                  <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
-                    Transmises Caisse : {formatCFA(journalPendingAmount)}
+                  <div className="flex items-baseline justify-between gap-2 mt-0.5">
+                    <span className="text-lg font-bold font-mono tabular-nums text-amber-700">
+                      {journalPendingInvoices.length}
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {formatCFA(journalPendingAmount)}
+                    </span>
                   </div>
                 </div>
-                <div className="p-4">
-                  <span className="text-xs font-medium text-slate-500">
-                    Payées & Délivrées
+                <div className="px-4 py-3">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Payées
                   </span>
-                  <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
-                    {journalPaidInvoices.length}
-                  </div>
-                  <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
-                    Encaissé : {formatCFA(journalPaidAmount)}
+                  <div className="flex items-baseline justify-between gap-2 mt-0.5">
+                    <span className="text-lg font-bold font-mono tabular-nums text-emerald-700">
+                      {journalPaidInvoices.length}
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {formatCFA(journalPaidAmount)}
+                    </span>
                   </div>
                 </div>
-                <div className="p-4">
-                  <span className="text-xs font-medium text-slate-500">
-                    Total actif validé (brut)
+                <div className="px-4 py-3">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Total validé (Net patient)
                   </span>
-                  <div className="text-xl font-bold font-mono tabular-nums text-teal-800 mt-1">
-                    {formatCFA(journalTotalSubtotal)}
-                  </div>
-                  <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
-                    Net patient : {formatCFA(journalTotalPatientPayable)}
-                    {journalCancelledInvoices.length > 0
-                      ? ` · ${journalCancelledInvoices.length} annulée(s)`
-                      : ''}
+                  <div className="flex items-baseline justify-between gap-2 mt-0.5">
+                    <span className="text-lg font-bold font-mono tabular-nums text-teal-800">
+                      {formatCFA(journalTotalPatientPayable)}
+                    </span>
+                    {journalCancelledInvoices.length > 0 && (
+                      <span className="text-[11px] text-slate-500 tabular-nums">
+                        {journalCancelledInvoices.length} ann.
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2227,14 +2101,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="p-4 border-b border-slate-200 space-y-3">
                   <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-sm font-bold text-slate-900">
-                        Journal des factures médicaments ({filteredFacturationInvoices.length})
-                      </h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Une facture validée est transmise à la Caisse (annulable par le pharmacien). Une facture non validée reste modifiable et supprimable.
-                      </p>
-                    </div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Factures ({filteredFacturationInvoices.length})
+                    </h2>
                     <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start xl:self-auto">
                       <button
                         type="button"
@@ -2307,7 +2176,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                           onChange={(e) =>
                             setInvoiceJournalSearch(e.target.value)
                           }
-                          placeholder="Rechercher N° facture (FPH-...), code patient, code barre (13 ch.), nom ou médicament..."
+                          placeholder="N° facture, patient, code barre ou médicament..."
                           className="w-full pl-8 pr-8 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                         />
                         {invoiceJournalSearch && (
@@ -2868,6 +2737,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                   <div className="relative flex-1 min-w-0">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
+                      ref={patientInputRef}
                       type="text"
                       value={patientSearchInput}
                       onFocus={() => setPatientDropdownOpen(true)}
@@ -2881,9 +2751,11 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                         type="button"
                         title="Effacer la recherche patient"
                         onClick={() => {
+                          setBillPatientId('');
                           setPatientSearchInput('');
                           setPatientScanFeedback(null);
                           setPatientDropdownOpen(true);
+                          patientInputRef.current?.focus();
                         }}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                       >
@@ -2982,7 +2854,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               {/* 2. Prescriber Search-on-type Combobox */}
               <div ref={prescriberBoxRef} className="relative">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Rechercher le médecin prescripteur à la saisie *
+                  Prescripteur *
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -3071,7 +2943,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3.5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-slate-800">
-                  Rechercher un médicament à la saisie & Choisir le(s) lieu(x) de stockage
+                  Médicament & dépôt
                 </label>
 
                 <div className="flex items-center gap-1.5">
@@ -3444,9 +3316,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                 <div className="flex justify-between py-1">
                   <span className="text-slate-500">Prescripteur :</span>
                   <span className="font-medium text-slate-800">
-                    {billPrescriber ||
-                      activePractitioners[0]?.name ||
-                      'Non renseigné'}
+                    {billPrescriber || 'Non renseigné'}
                   </span>
                 </div>
                 <div className="flex justify-between py-1">
@@ -3521,7 +3391,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             <div className="space-y-2.5">
               <button
                 type="button"
-                disabled={draftMedItems.length === 0}
+                disabled={!selectedPatientForBilling || draftMedItems.length === 0}
                 onClick={handleEmitMedicationInvoice}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
@@ -3532,7 +3402,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
 
               <button
                 type="button"
-                disabled={draftMedItems.length === 0}
+                disabled={!selectedPatientForBilling || draftMedItems.length === 0}
                 onClick={handleSaveDraftMedicationInvoice}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-300 rounded-lg transition-colors cursor-pointer"
               >
@@ -3569,16 +3439,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-4 py-3.5 border-b border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-[11px] font-semibold text-teal-700 block">
-                      ENTITÉ 2 · GUICHET CAISSE PHARMACIE (ENCAISSEMENT SEUL)
-                    </span>
-                    <span className="text-xs font-bold text-slate-900">
-                      Factures reçues du Service Facturation ({pendingPharmacyInvoices.length})
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    Guichet P2
+                  <span className="text-xs font-bold text-slate-900">
+                    Factures à encaisser ({pendingPharmacyInvoices.length})
                   </span>
                 </div>
 
@@ -3590,7 +3452,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                       value={cashierSearchQuery}
                       onChange={(e) => handleCashierSearchChange(e.target.value)}
                       onKeyDown={handleCashierSearchKeyDown}
-                      placeholder="Code patient, code barre, N° facture (FPH-...) ou nom..."
+                      placeholder="Patient, code barre, N° facture..."
                       className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                     {cashierSearchQuery && (
@@ -4113,41 +3975,30 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
           )}
 
           {/* KPI Vigilance Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
-            <div className="p-4 flex items-center justify-between">
-              <div>
-                <span className="text-xs text-slate-500 block">
-                  Lots périmés (Quarantaine)
-                </span>
-                <span className="text-xl font-bold font-mono tabular-nums text-red-700 mt-1 block">
-                  {expiredCount} lot(s) échu(s)
-                </span>
-              </div>
-              <AlertTriangle className="w-5 h-5 text-red-600" />
+          <div className="grid grid-cols-3 bg-white border border-slate-200 rounded-xl divide-x divide-slate-200">
+            <div className="px-4 py-3">
+              <span className="text-[11px] text-slate-500 block">Périmés</span>
+              <span className="text-lg font-bold font-mono tabular-nums text-red-700">
+                {expiredCount}
+              </span>
             </div>
 
-            <div className="p-4 flex items-center justify-between">
-              <div>
-                <span className="text-xs text-slate-500 block">
-                  Péremption proche (&le; 45 jours FEFO)
-                </span>
-                <span className="text-xl font-bold font-mono tabular-nums text-amber-700 mt-1 block">
-                  {nearExpiryCount} lot(s) à écouler
-                </span>
-              </div>
-              <AlertTriangle className="w-5 h-5 text-amber-600" />
+            <div className="px-4 py-3">
+              <span className="text-[11px] text-slate-500 block">
+                Bientôt périmés (&le; 45 j.)
+              </span>
+              <span className="text-lg font-bold font-mono tabular-nums text-amber-700">
+                {nearExpiryCount}
+              </span>
             </div>
 
-            <div className="p-4 flex items-center justify-between">
-              <div>
-                <span className="text-xs text-slate-500 block">
-                  Lots sous le seuil d’alerte
-                </span>
-                <span className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
-                  {lowStockCount} lot(s) à réapprovisionner
-                </span>
-              </div>
-              <Pill className="w-5 h-5 text-teal-700" />
+            <div className="px-4 py-3">
+              <span className="text-[11px] text-slate-500 block">
+                Stock bas
+              </span>
+              <span className="text-lg font-bold font-mono tabular-nums text-slate-900">
+                {lowStockCount}
+              </span>
             </div>
           </div>
 
@@ -4553,14 +4404,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       {activeSubTab === 'liste_medicaments' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Référentiel Officiel & Liste des Médicaments ({filteredCatalog.length})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Catalogue des spécialités pharmaceutiques avec stock consolidé sur l’ensemble des lieux de stockage.
-              </p>
-            </div>
+            <h2 className="text-sm font-bold text-slate-900">
+              Médicaments ({filteredCatalog.length})
+            </h2>
 
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative w-64">
@@ -4612,12 +4458,12 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
-                  <th className="py-3 px-4">Code CIP & Réf.</th>
-                  <th className="py-3 px-4">Nom commercial & DCI</th>
-                  <th className="py-3 px-4">Fournisseurs & Prix d’achat</th>
-                  <th className="py-3 px-4">Répartition par Lieu de Stockage</th>
-                  <th className="py-3 px-4 text-right">Stock Consolidé</th>
-                  <th className="py-3 px-4 text-right">Types de prix de vente</th>
+                  <th className="py-3 px-4">Code CIP</th>
+                  <th className="py-3 px-4">Médicament</th>
+                  <th className="py-3 px-4">Fournisseurs</th>
+                  <th className="py-3 px-4">Stock par dépôt</th>
+                  <th className="py-3 px-4 text-right">Stock total</th>
+                  <th className="py-3 px-4 text-right">Prix de vente</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -4829,15 +4675,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             {/* Left: Directory of Authorized Storage Locations */}
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">
-                    Mes Lieux de Stockage ({visibleStorageLocations.length}/
-                    {storageLocations.length})
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Dépôts visibles par {activeUser.fullName}
-                  </p>
-                </div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Dépôts ({visibleStorageLocations.length}/{storageLocations.length})
+                </h2>
                 <button
                   type="button"
                   onClick={() => setShowNewLocationModal(true)}
@@ -4905,14 +4745,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             {/* Right: Inventory inside the Selected Storage Location */}
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <span className="text-xs font-semibold text-teal-700">
-                    INVENTAIRE DU LIEU DE STOCKAGE SÉLECTIONNÉ
-                  </span>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {selectedStorageLocName || visibleStorageLocations[0]?.name}
-                  </h3>
-                </div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {selectedStorageLocName || visibleStorageLocations[0]?.name}
+                </h3>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button

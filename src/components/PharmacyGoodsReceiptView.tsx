@@ -428,55 +428,43 @@ export const PharmacyGoodsReceiptView: React.FC<
   );
 
   return (
-    <div className="space-y-6">
-      {/* KPI Strip (Flat 1px Borders, Tabular Figures, Zero Pills) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 no-print">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <span className="text-xs font-medium text-slate-500">
-            Bons de réception validés
+    <div className="space-y-4">
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 sm:divide-x divide-slate-200 no-print">
+        <div className="px-4 py-3">
+          <span className="text-[11px] font-medium text-slate-500">
+            Bons validés
           </span>
-          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+          <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-slate-900">
             {goodsReceipts.length}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Entrées en stock tracées par lot
-          </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <span className="text-xs font-medium text-slate-500">
-            Unités réceptionnées
+        <div className="px-4 py-3">
+          <span className="text-[11px] font-medium text-slate-500">
+            Unités reçues
           </span>
-          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-teal-800">
-            {new Intl.NumberFormat('fr-FR').format(totalUnitsAllReceipts)} u.
+          <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-teal-800">
+            {new Intl.NumberFormat('fr-FR').format(totalUnitsAllReceipts)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Cumul des livraisons validées
-          </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <span className="text-xs font-medium text-slate-500">
-            Valeur totale des achats
+        <div className="px-4 py-3">
+          <span className="text-[11px] font-medium text-slate-500">
+            Total achats
           </span>
-          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+          <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-slate-900">
             {formatCFA(totalPurchaseAllReceipts)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Montant HT / Net fournisseurs
-          </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <span className="text-xs font-medium text-slate-500">
-            Fournisseurs référencés
+        <div className="px-4 py-3">
+          <span className="text-[11px] font-medium text-slate-500">
+            Fournisseurs
           </span>
-          <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+          <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-slate-900">
             {suppliers.length}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Grossistes & laboratoires actifs
-          </p>
         </div>
       </div>
 
@@ -555,14 +543,9 @@ export const PharmacyGoodsReceiptView: React.FC<
           {/* Informations de livraison */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  1. Informations de la livraison fournisseur
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Le prix d’achat unitaire de chaque médicament s’adapte automatiquement au fournisseur sélectionné.
-                </p>
-              </div>
+              <h2 className="text-sm font-bold text-slate-900">
+                1. Livraison fournisseur
+              </h2>
               {selectedSupplier && (
                 <div className="text-xs text-slate-600">
                   Contact : <strong className="text-slate-900">{selectedSupplier.contactName}</strong> ·{' '}
@@ -655,15 +638,8 @@ export const PharmacyGoodsReceiptView: React.FC<
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="pb-3 border-b border-slate-200">
               <h2 className="text-sm font-bold text-slate-900">
-                2. Ajouter les médicaments réceptionnés
+                2. Médicaments réceptionnés
               </h2>
-              <p className="text-xs text-slate-500">
-                Recherchez un médicament, vérifiez le prix d’achat chez{' '}
-                <strong className="text-slate-800">
-                  {selectedSupplier?.name || 'le fournisseur'}
-                </strong>{' '}
-                puis saisissez le lot, la péremption et la quantité reçue.
-              </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
