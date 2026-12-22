@@ -90,6 +90,11 @@ import { SettingsModule } from './components/SettingsModule';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
+  DataSyncState,
+  SyncStatusBadge,
+  SyncStatusBanner,
+} from './components/SyncStatusIndicator';
+import {
   applyPrintLayoutRules,
   resolveDocumentLayout,
 } from './utils/documentLayoutEngine';
@@ -879,6 +884,18 @@ export default function App() {
   const isHydratingRemoteRef = useRef<boolean>(false);
   const lastSyncedSnapshotRef = useRef<Record<string, string>>({});
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncAttemptRef = useRef<number>(0);
+  const pendingSyncRef = useRef<boolean>(false);
+  const [syncRetryNonce, setSyncRetryNonce] = useState<number>(0);
+  const [showSyncDetails, setShowSyncDetails] = useState<boolean>(false);
+  const [syncState, setSyncState] = useState<DataSyncState>({ status: 'idle' });
+
+  const formatSyncTime = () =>
+    new Date().toLocaleTimeString('fr-FR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
 
   const buildCurrentStateMap = () => ({
     patients,
@@ -905,21 +922,186 @@ export default function App() {
     documentHeaderConfig,
   });
 
+  const latestStateMapRef = useRef<Record<string, unknown>>(
+    buildCurrentStateMap()
+  );
+  latestStateMapRef.current = buildCurrentStateMap();
+
+  const extractApiError = async (
+    res: Response,
+    fallback: string
+  ): Promise<string> => {
+    try {
+      const body = (await res.json()) as { error?: unknown };
+      if (typeof body?.error === 'string' && body.error.trim().length > 0) {
+        return body.error.trim();
+      }
+    } catch {
+      // ignore non-JSON body
+    }
+    if (res.status === 413) {
+      return 'Données trop volumineuses pour la sauvegarde serveur (erreur 413).';
+    }
+    if (res.status >= 500) {
+      return `${fallback} (erreur serveur ${res.status}).`;
+    }
+    return fallback;
+  };
+
+  const computePendingChanges = (stateMap: Record<string, unknown>) => {
+    const changed: Record<string, unknown> = {};
+    const nextSnapshots: Record<string, string> = {};
+    for (const [key, value] of Object.entries(stateMap)) {
+      try {
+        const serialized = JSON.stringify(value);
+        if (lastSyncedSnapshotRef.current[key] !== serialized) {
+          changed[key] = value;
+          nextSnapshots[key] = serialized;
+        }
+      } catch {
+        // ignore non-serializable values
+      }
+    }
+    return { changed, nextSnapshots, keys: Object.keys(changed) };
+  };
+
+  const flushRemoteSync = async (options?: {
+    keepalive?: boolean;
+  }): Promise<void> => {
+    const token = authSession?.token;
+    if (!token || !remoteSyncEnabledRef.current || isHydratingRemoteRef.current) {
+      return;
+    }
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const { changed, nextSnapshots, keys } = computePendingChanges(
+      latestStateMapRef.current
+    );
+    if (keys.length === 0) {
+      pendingSyncRef.current = false;
+      return;
+    }
+
+    const attemptId = ++syncAttemptRef.current;
+    pendingSyncRef.current = true;
+    setSyncState((prev) => ({
+      ...prev,
+      status: 'saving',
+      errorMessage: undefined,
+      pendingKeysCount: keys.length,
+    }));
+
+    const payload = JSON.stringify({ collections: changed });
+    const allowKeepalive = Boolean(options?.keepalive && payload.length < 60000);
+
+    try {
+      const res = await fetch('/api/data', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: payload,
+        ...(allowKeepalive ? { keepalive: true } : {}),
+      });
+      if (attemptId !== syncAttemptRef.current) return;
+      if (res.status === 401) {
+        pendingSyncRef.current = false;
+        setAuthSession(null);
+        return;
+      }
+      if (!res.ok) {
+        const msg = await extractApiError(
+          res,
+          'Impossible de sauvegarder vos modifications.'
+        );
+        pendingSyncRef.current = true;
+        setSyncState({
+          status: 'error',
+          errorMessage: msg,
+          pendingKeysCount: keys.length,
+        });
+        return;
+      }
+      const data = (await res.json()) as { configured?: boolean };
+      if (data?.configured === false) {
+        remoteSyncEnabledRef.current = false;
+        pendingSyncRef.current = false;
+        setSyncState({ status: 'local_only' });
+        return;
+      }
+      lastSyncedSnapshotRef.current = {
+        ...lastSyncedSnapshotRef.current,
+        ...nextSnapshots,
+      };
+      const remaining = computePendingChanges(latestStateMapRef.current);
+      pendingSyncRef.current = remaining.keys.length > 0;
+      setSyncState({
+        status: remaining.keys.length > 0 ? 'saving' : 'synced',
+        lastSyncedAt: formatSyncTime(),
+        pendingKeysCount: remaining.keys.length,
+      });
+    } catch {
+      if (attemptId !== syncAttemptRef.current) return;
+      pendingSyncRef.current = true;
+      setSyncState({
+        status: 'error',
+        errorMessage:
+          'Serveur inaccessible : vérifiez votre connexion réseau avant de réessayer.',
+        pendingKeysCount: keys.length,
+      });
+    }
+  };
+
+  const handleRetrySync = () => {
+    if (!authSession) return;
+    if (!remoteSyncEnabledRef.current) {
+      setSyncRetryNonce((n) => n + 1);
+      return;
+    }
+    void flushRemoteSync();
+  };
+
+  const handleSyncBadgeClick = () => {
+    if (syncState.status === 'error') {
+      handleRetrySync();
+      return;
+    }
+    if (syncState.status === 'local_only') {
+      setShowSyncDetails((prev) => !prev);
+      return;
+    }
+    if (syncState.status === 'synced') {
+      void flushRemoteSync();
+    }
+  };
+
   // Load operational collections from Supabase when configured and authenticated
   useEffect(() => {
     if (!authSession) {
       remoteSyncEnabledRef.current = false;
       isHydratingRemoteRef.current = false;
+      pendingSyncRef.current = false;
       lastSyncedSnapshotRef.current = {};
       if (syncTimerRef.current) {
         clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
       }
+      setSyncState({ status: 'idle' });
+      setShowSyncDetails(false);
       return;
     }
 
     let cancelled = false;
     const token = authSession.token;
+    setSyncState((prev) => ({
+      ...prev,
+      status: 'loading',
+      errorMessage: undefined,
+    }));
+
     fetch('/api/data', {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -930,11 +1112,31 @@ export default function App() {
           if (!cancelled) setAuthSession(null);
           return null;
         }
-        if (!res.ok) return null;
+        if (!res.ok) {
+          const msg = await extractApiError(
+            res,
+            'Impossible de contacter la base de données.'
+          );
+          if (!cancelled) {
+            remoteSyncEnabledRef.current = false;
+            setSyncState({
+              status: 'error',
+              errorMessage: msg,
+            });
+          }
+          return null;
+        }
         return res.json();
       })
       .then((data) => {
-        if (cancelled || !data || data.configured !== true) return;
+        if (cancelled || !data) return;
+        if (data.configured !== true) {
+          remoteSyncEnabledRef.current = false;
+          pendingSyncRef.current = false;
+          setSyncState({ status: 'local_only' });
+          return;
+        }
+
         const cols = (data.collections || {}) as Record<string, unknown>;
         const keys = Object.keys(cols);
 
@@ -1039,9 +1241,15 @@ export default function App() {
             }
           }
           lastSyncedSnapshotRef.current = snapshot;
+          pendingSyncRef.current = false;
+          setSyncState({
+            status: 'synced',
+            lastSyncedAt: formatSyncTime(),
+          });
         } else {
           // Brand-new Supabase database: seed with current local collections once
-          const seed = buildCurrentStateMap();
+          const seed = latestStateMapRef.current;
+          setSyncState({ status: 'saving' });
           void fetch('/api/data', {
             method: 'PUT',
             headers: {
@@ -1050,38 +1258,70 @@ export default function App() {
             },
             body: JSON.stringify({ collections: seed }),
           })
-            .then((r) => {
-              if (r.ok && !cancelled) {
-                const snapshot: Record<string, string> = {};
-                for (const [k, v] of Object.entries(seed)) {
-                  try {
-                    snapshot[k] = JSON.stringify(v);
-                  } catch {
-                    // ignore
-                  }
-                }
-                lastSyncedSnapshotRef.current = snapshot;
+            .then(async (r) => {
+              if (cancelled) return;
+              if (!r.ok) {
+                const msg = await extractApiError(
+                  r,
+                  'Impossible d’initialiser la base de données.'
+                );
+                pendingSyncRef.current = true;
+                setSyncState({
+                  status: 'error',
+                  errorMessage: msg,
+                  pendingKeysCount: Object.keys(seed).length,
+                });
+                return;
               }
+              const snapshot: Record<string, string> = {};
+              for (const [k, v] of Object.entries(seed)) {
+                try {
+                  snapshot[k] = JSON.stringify(v);
+                } catch {
+                  // ignore
+                }
+              }
+              lastSyncedSnapshotRef.current = snapshot;
+              pendingSyncRef.current = false;
+              setSyncState({
+                status: 'synced',
+                lastSyncedAt: formatSyncTime(),
+              });
             })
             .catch(() => {
-              // ignore transient errors; next change will retry
+              if (cancelled) return;
+              pendingSyncRef.current = true;
+              setSyncState({
+                status: 'error',
+                errorMessage:
+                  'Serveur inaccessible : impossible d’initialiser la base de données.',
+                pendingKeysCount: Object.keys(seed).length,
+              });
             });
         }
 
         remoteSyncEnabledRef.current = true;
+        setShowSyncDetails(false);
         setTimeout(() => {
           isHydratingRemoteRef.current = false;
         }, 0);
       })
       .catch(() => {
-        // ignore transient network errors
+        if (!cancelled) {
+          remoteSyncEnabledRef.current = false;
+          setSyncState({
+            status: 'error',
+            errorMessage:
+              'Serveur inaccessible : impossible de vérifier la synchronisation.',
+          });
+        }
       });
 
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession?.token]);
+  }, [authSession?.token, syncRetryNonce]);
 
   useEffect(() => {
     const stateMap = {
@@ -1122,49 +1362,41 @@ export default function App() {
       return;
     }
 
-    const changed: Record<string, unknown> = {};
-    const nextSnapshots: Record<string, string> = {};
-    for (const [key, value] of Object.entries(stateMap)) {
-      try {
-        const serialized = JSON.stringify(value);
-        if (lastSyncedSnapshotRef.current[key] !== serialized) {
-          changed[key] = value;
-          nextSnapshots[key] = serialized;
-        }
-      } catch {
-        // ignore non-serializable values
-      }
-    }
-
-    const changedKeys = Object.keys(changed);
+    const { keys: changedKeys } = computePendingChanges(stateMap);
     if (changedKeys.length === 0) return;
 
+    pendingSyncRef.current = true;
     if (syncTimerRef.current) {
       clearTimeout(syncTimerRef.current);
     }
-    const token = authSession.token;
     syncTimerRef.current = setTimeout(() => {
-      void fetch('/api/data', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ collections: changed }),
-      })
-        .then((res) => {
-          if (res.ok) {
-            lastSyncedSnapshotRef.current = {
-              ...lastSyncedSnapshotRef.current,
-              ...nextSnapshots,
-            };
-          }
-        })
-        .catch(() => {
-          // ignore transient errors
-        });
-    }, 1000);
+      void flushRemoteSync();
+    }, 600);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, dispensations, threads, monthlyStats, documentHeaderConfig]);
+
+  // Flush pending remote changes when tab is hidden or warn before closing unsaved remote edits
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && pendingSyncRef.current) {
+        void flushRemoteSync({ keepalive: true });
+      }
+    };
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (remoteSyncEnabledRef.current && pendingSyncRef.current) {
+        void flushRemoteSync({ keepalive: true });
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authSession?.token]);
 
   useEffect(() => {
     applyPrintLayoutRules(resolveDocumentLayout(documentHeaderConfig));
@@ -2952,6 +3184,11 @@ export default function App() {
               </button>
             )}
 
+            <SyncStatusBadge
+              syncState={syncState}
+              onClick={handleSyncBadgeClick}
+            />
+
             <PWAInstallButton variant="header" />
 
             <button
@@ -2964,6 +3201,13 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        <SyncStatusBanner
+          syncState={syncState}
+          showDetails={showSyncDetails}
+          onRetry={handleRetrySync}
+          onDismiss={() => setShowSyncDetails(false)}
+        />
 
         {/* Active Module Viewport */}
         <main className="flex-1 p-6 lg:p-8 max-w-[1400px] w-full mx-auto">

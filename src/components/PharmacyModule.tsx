@@ -304,8 +304,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   const [medDropdownOpen, setMedDropdownOpen] = useState<boolean>(false);
 
   const billingAgent = `${activeUser.fullName} (${activeUser.counterLabel})`;
-  const [medQuantityInput, setMedQuantityInput] = useState<string>('1');
-  const [medPosology, setMedPosology] = useState<string>('');
+  const [medQuantityInput, setMedQuantityInput] = useState<string>('');
   const [multiStockFeedback, setMultiStockFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -489,19 +488,32 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   // Click-outside refs for the 3 search-on-type comboboxes
   const patientBoxRef = useRef<HTMLDivElement>(null);
   const patientInputRef = useRef<HTMLInputElement>(null);
+  const suppressNextPatientFocusRef = useRef<boolean>(false);
   const prescriberBoxRef = useRef<HTMLDivElement>(null);
   const medBoxRef = useRef<HTMLDivElement>(null);
   const medInputRef = useRef<HTMLInputElement>(null);
+  const suppressNextMedFocusRef = useRef<boolean>(false);
+
+  const focusPatientFieldCleanly = () => {
+    window.setTimeout(() => {
+      if (patientInputRef.current) {
+        suppressNextPatientFocusRef.current = true;
+        patientInputRef.current.focus();
+      }
+    }, 0);
+  };
 
   useEffect(() => {
     if (activeSubTab === 'facturation' && facturationViewMode === 'nouveau') {
       const timer = window.setTimeout(() => {
-        patientInputRef.current?.focus();
+        if (patientInputRef.current) {
+          suppressNextPatientFocusRef.current = true;
+          patientInputRef.current.focus();
+        }
       }, 0);
       return () => window.clearTimeout(timer);
     }
   }, [activeSubTab, facturationViewMode]);
-  const suppressNextMedFocusRef = useRef<boolean>(false);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -827,8 +839,6 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       return;
     }
 
-    const finalPosology =
-      medPosology.trim() || 'Selon prescription médicale';
     const primaryCatalog = findCatalogForBatch(primaryMed);
     const availableTiers = getCatalogPriceTiers(
       primaryCatalog,
@@ -856,7 +866,6 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             priceTypeLabel: appliedPriceLabel,
             purchasePrice: pInfo.purchasePrice,
             supplierName: pInfo.supplierName,
-            posology: finalPosology,
           };
         } else {
           updated.push({
@@ -869,7 +878,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             priceTypeLabel: appliedPriceLabel,
             purchasePrice: pInfo.purchasePrice,
             supplierName: pInfo.supplierName,
-            posology: finalPosology,
+            posology: '',
           });
         }
       }
@@ -903,8 +912,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     setSelectedMedId('');
     setSelectedPriceTierId('');
     setMedSearchInput('');
-    setMedQuantityInput('1');
-    setMedPosology('');
+    setMedQuantityInput('');
     setMedDropdownOpen(false);
     suppressNextMedFocusRef.current = true;
     setTimeout(() => {
@@ -928,7 +936,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     return `FPH-2026-${maxNum + 1}`;
   };
 
-  const handleOpenNewInvoice = () => {
+  const resetBillingFormFields = () => {
     setEditingDraftInvoiceId(null);
     setBillPatientId('');
     setPatientSearchInput('');
@@ -941,15 +949,16 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     setSelectedPriceTierId('');
     setMedSearchInput('');
     setMedDropdownOpen(false);
-    setMedQuantityInput('1');
-    setMedPosology('');
+    setMedQuantityInput('');
     setMultiStockFeedback(null);
     setPatientScanFeedback(null);
+  };
+
+  const handleOpenNewInvoice = () => {
+    resetBillingFormFields();
     setFacturationNotice(null);
     setFacturationViewMode('nouveau');
-    window.setTimeout(() => {
-      patientInputRef.current?.focus();
-    }, 0);
+    focusPatientFieldCleanly();
   };
 
   const handleEditDraftInvoice = (inv: PharmacyInvoice) => {
@@ -971,7 +980,6 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     setSelectedMedId('');
     setMedSearchInput('');
     setMedQuantityInput('1');
-    setMedPosology('');
     setMultiStockFeedback(null);
     setPatientScanFeedback(null);
     setFacturationNotice(null);
@@ -1112,8 +1120,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     if (!draftInvoice) return;
 
     onSaveDraftPharmacyInvoice(draftInvoice);
-    setEditingDraftInvoiceId(null);
-    setDraftMedItems([]);
+    resetBillingFormFields();
     setInvoiceJournalSearch('');
     setInvoiceJournalStatusFilter('ALL');
     setExpandedInvoiceId(draftInvoice.id);
@@ -1128,10 +1135,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     if (!validatedInvoice) return;
 
     onEmitPharmacyInvoice(validatedInvoice);
-    setEditingDraftInvoiceId(null);
     setSelectedPendingInvoiceId(validatedInvoice.id);
     setCashierAmountReceived(validatedInvoice.patientPayable);
-    setDraftMedItems([]);
+    resetBillingFormFields();
     setInvoiceJournalSearch('');
     setInvoiceJournalStatusFilter('ALL');
     setExpandedInvoiceId(validatedInvoice.id);
@@ -1713,10 +1719,6 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       }));
 
     onCreateCatalogMedication(newCatalogItem, createdBatches);
-    if (createdBatches[0]) {
-      setSelectedMedId(createdBatches[0].id);
-      setMedSearchInput(`${createdBatches[0].name} (${createdBatches[0].dci})`);
-    }
     setShowCreateMedicationModal(false);
     setNewMedName('');
     setNewMedDci('');
@@ -2345,9 +2347,11 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                                     {inv.patientId}
                                     {invBarcode ? ` · CB ${invBarcode}` : ''}
                                   </div>
-                                  <div className="text-[11px] text-slate-500">
-                                    {inv.prescriberName}
-                                  </div>
+                                  {inv.prescriberName && (
+                                    <div className="text-[11px] text-slate-500">
+                                      {inv.prescriberName}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-3 px-4">
                                   {inv.items.slice(0, 2).map((it, idx) => (
@@ -2595,7 +2599,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                                         <thead>
                                           <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                                             <th className="py-1.5 pr-3">
-                                              Médicament & Posologie
+                                              Médicament
                                             </th>
                                             <th className="py-1.5 px-3">
                                               Dépôt & Lot
@@ -2621,9 +2625,11 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                                                 <div className="font-semibold text-slate-900">
                                                   {it.medicationName}
                                                 </div>
-                                                <div className="text-[11px] text-slate-500">
-                                                  {it.posology}
-                                                </div>
+                                                {it.posology && (
+                                                  <div className="text-[11px] text-slate-500">
+                                                    {it.posology}
+                                                  </div>
+                                                )}
                                               </td>
                                               <td className="py-2 px-3">
                                                 <div className="font-medium text-teal-800">
@@ -2739,11 +2745,19 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                     <input
                       ref={patientInputRef}
                       type="text"
+                      autoComplete="off"
                       value={patientSearchInput}
-                      onFocus={() => setPatientDropdownOpen(true)}
+                      onFocus={() => {
+                        if (suppressNextPatientFocusRef.current) {
+                          suppressNextPatientFocusRef.current = false;
+                          return;
+                        }
+                        setPatientDropdownOpen(true);
+                      }}
+                      onClick={() => setPatientDropdownOpen(true)}
                       onChange={(e) => handlePatientSearchChange(e.target.value)}
                       onKeyDown={handlePatientSearchKeyDown}
-                      placeholder="Code patient (PAT-2026...), code barre (13 ch.) ou nom..."
+                      placeholder="Code patient, code barre ou nom..."
                       className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                     {patientSearchInput && (
@@ -2854,12 +2868,13 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               {/* 2. Prescriber Search-on-type Combobox */}
               <div ref={prescriberBoxRef} className="relative">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Prescripteur *
+                  Prescripteur (facultatif)
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
+                    autoComplete="off"
                     value={prescriberSearchInput}
                     onFocus={() => setPrescriberDropdownOpen(true)}
                     onChange={(e) => {
@@ -2867,7 +2882,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                       setBillPrescriber(e.target.value);
                       setPrescriberDropdownOpen(true);
                     }}
-                    placeholder="Tapez nom du médecin ou spécialité..."
+                    placeholder="Nom du médecin ou spécialité..."
                     className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
                   {prescriberSearchInput && (
@@ -2978,6 +2993,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                     <input
                       ref={medInputRef}
                       type="text"
+                      autoComplete="off"
                       value={medSearchInput}
                       onFocus={() => {
                         if (suppressNextMedFocusRef.current) {
@@ -3100,6 +3116,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                 <div className="sm:col-span-3">
                   <input
                     type="number"
+                    autoComplete="off"
                     min={1}
                     max={Math.max(totalAvailableAcrossAllLocations, 100)}
                     value={medQuantityInput}
@@ -3176,20 +3193,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                 );
               })()}
 
-              <div className="flex flex-col sm:flex-row gap-3">
-                <input
-                  type="text"
-                  value={medPosology}
-                  onChange={(e) => setMedPosology(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddMedicationLine();
-                    }
-                  }}
-                  placeholder="Posologie indiquée sur l’ordonnance..."
-                  className="flex-1 px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                />
+              <div className="flex justify-end">
                 <button
                   type="button"
                   onClick={handleAddMedicationLine}
@@ -3217,7 +3221,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/60 text-[11px] font-semibold text-slate-600">
-                    <th className="py-2.5 px-3">Médicament & Posologie</th>
+                    <th className="py-2.5 px-3">Médicament</th>
                     <th className="py-2.5 px-3">Lieu de stockage & Lot</th>
                     <th className="py-2.5 px-3 text-right">Qté</th>
                     <th className="py-2.5 px-3 text-right">P.U. Achat</th>
@@ -3240,9 +3244,11 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                           <div className="font-semibold text-slate-900">
                             {item.medicationName}
                           </div>
-                          <div className="text-[11px] text-slate-500">
-                            {item.posology}
-                          </div>
+                          {item.posology && (
+                            <div className="text-[11px] text-slate-500">
+                              {item.posology}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="font-medium text-teal-800">
@@ -3596,8 +3602,10 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                         {activePendingInvoice.patientId})
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Transmis par : {activePendingInvoice.billingAgentName} ·
-                        Prescripteur : {activePendingInvoice.prescriberName}
+                        Transmis par : {activePendingInvoice.billingAgentName}
+                        {activePendingInvoice.prescriberName
+                          ? ` · Prescripteur : ${activePendingInvoice.prescriberName}`
+                          : ''}
                       </p>
                     </div>
                     <div className="text-right font-mono tabular-nums">
@@ -4256,7 +4264,10 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                           {del.patientName}
                         </div>
                         <div className="text-[11px] text-slate-500 font-mono">
-                          {del.patientId} · Prescrit par {del.prescriberName}
+                          {del.patientId}
+                          {del.prescriberName
+                            ? ` · Prescrit par ${del.prescriberName}`
+                            : ''}
                         </div>
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums">

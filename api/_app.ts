@@ -1169,9 +1169,12 @@ export async function createApiApp(): Promise<Express> {
         .from('gcsante_state_collections')
         .select('collection_key, payload');
       if (error) {
-        console.error('Supabase state load failed:', error.message);
+        console.error('Supabase state load failed:', error.code || 'unknown', error.message);
         res.status(500).json({
-          error: 'Impossible de charger les données enregistrées.',
+          error: formatSupabaseWriteError(
+            error,
+            'Impossible de charger les données enregistrées.'
+          ),
         });
         return;
       }
@@ -1199,6 +1202,12 @@ export async function createApiApp(): Promise<Express> {
     async (req: AuthenticatedRequest, res: Response) => {
       if (!supabase) {
         res.json({ configured: false, savedKeys: [] });
+        return;
+      }
+      if (SUPABASE_KEY_HINT) {
+        res.status(500).json({
+          error: formatSupabaseWriteError(null, ''),
+        });
         return;
       }
       const incoming = req.body?.collections;
@@ -1235,9 +1244,12 @@ export async function createApiApp(): Promise<Express> {
           .from('gcsante_state_collections')
           .upsert(rows, { onConflict: 'collection_key' });
         if (error) {
-          console.error('Supabase state save failed:', error.message);
+          console.error('Supabase state save failed:', error.code || 'unknown', error.message);
           res.status(500).json({
-            error: 'Impossible de sauvegarder les données.',
+            error: formatSupabaseWriteError(
+              error,
+              'Impossible de sauvegarder les données.'
+            ),
           });
           return;
         }
