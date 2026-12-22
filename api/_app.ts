@@ -213,6 +213,7 @@ const ALLOWED_STATE_COLLECTIONS = new Set<string>([
   'medications',
   'pharmacyInvoices',
   'pharmacyReceipts',
+  'pharmacyInsuranceBordereaux',
   'dispensations',
   'threads',
   'monthlyStats',

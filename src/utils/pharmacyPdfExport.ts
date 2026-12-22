@@ -3,6 +3,8 @@ import autoTable from 'jspdf-autotable';
 import {
   DocumentHeaderConfig,
   GoodsReceipt,
+  InsuranceBordereau,
+  InsuranceProvider,
   MonthlyStockClosing,
   StockInventory,
   StockTransfer,
@@ -1427,6 +1429,286 @@ export function exportSoldMedicationsSummaryPdf(
     `Synthese_Ventes_Pharmacie_${sanitizeFileName(
       params.dateFrom || 'debut'
     )}_${sanitizeFileName(params.dateTo || 'fin')}.pdf`
+  );
+}
+
+export function exportInsuranceBordereauPdf(
+  bordereau: InsuranceBordereau,
+  config: DocumentHeaderConfig,
+  providerMeta?: InsuranceProvider
+): void {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 14;
+
+  let y = renderInstitutionalHeader(doc, config, {
+    serviceSubtitle: 'Service Pharmacie — Recouvrement Assurances',
+    documentTitle: `BORDEREAU ${bordereau.id}`,
+    documentDateLabel: `Émis le ${bordereau.createdAt}`,
+    documentExtraLine: `Statut : ${bordereau.status}`,
+  });
+
+  // Insurer & Period summary box
+  const boxHeight = 25;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(marginX, y, pageWidth - marginX * 2, boxHeight, 1.8, 1.8, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(15, 118, 110);
+  doc.text('MAISON D\'ASSURANCE / TIERS PAYANT', marginX + 4, y + 5.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 23, 42);
+  const insurerTitle = providerMeta?.code
+    ? `${bordereau.insuranceProviderName} (${providerMeta.code})`
+    : bordereau.insuranceProviderName;
+  doc.text(cleanPdfText(insurerTitle), marginX + 4, y + 11.2);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  const contacts = [
+    providerMeta?.phone ? `Tél : ${providerMeta.phone}` : '',
+    providerMeta?.email || '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (contacts) {
+    doc.text(cleanPdfText(contacts), marginX + 4, y + 16.5);
+  }
+  doc.text(
+    cleanPdfText(
+      `Période couverte : du ${bordereau.periodStart} au ${bordereau.periodEnd}`
+    ),
+    marginX + 4,
+    y + 21.5
+  );
+
+  // Right side totals inside box
+  const rx = pageWidth - marginX - 4;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    cleanPdfText(`Nb factures : ${bordereau.items.length}`),
+    rx,
+    y + 6.5,
+    { align: 'right' }
+  );
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    cleanPdfText(`À recouvrer : ${formatPdfCFA(bordereau.totalInsuranceAmount)}`),
+    rx,
+    y + 12.5,
+    { align: 'right' }
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(4, 120, 87);
+  doc.text(
+    cleanPdfText(`Déjà réglé : ${formatPdfCFA(bordereau.amountPaid)}`),
+    rx,
+    y + 17.5,
+    { align: 'right' }
+  );
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(
+    bordereau.balanceDue > 0 ? 180 : 4,
+    bordereau.balanceDue > 0 ? 83 : 120,
+    bordereau.balanceDue > 0 ? 9 : 87
+  );
+  doc.text(
+    cleanPdfText(`Reste dû : ${formatPdfCFA(bordereau.balanceDue)}`),
+    rx,
+    y + 22,
+    { align: 'right' }
+  );
+
+  y += boxHeight + 6;
+
+  // Main invoice breakdown table
+  autoTable(doc, {
+    startY: y,
+    margin: { left: marginX, right: marginX },
+    head: [
+      [
+        '#',
+        'N° Facture',
+        'Date',
+        'Patient',
+        'N° Assuré',
+        'Total Ord.',
+        'Taux',
+        'Part Assurance',
+      ],
+    ],
+    body: bordereau.items.map((item, idx) => [
+      String(idx + 1),
+      cleanPdfText(item.pharmacyInvoiceId),
+      cleanPdfText(item.invoiceDate.slice(0, 10)),
+      cleanPdfText(`${item.patientName} (${item.patientId})`),
+      cleanPdfText(item.insuranceNumber || '—'),
+      formatPdfCFA(item.subtotal),
+      `${item.coverageRate}%`,
+      formatPdfCFA(item.insuranceAmount),
+    ]),
+    foot: [
+      [
+        '',
+        '',
+        '',
+        cleanPdfText(`TOTAL (${bordereau.items.length} factures)`),
+        '',
+        formatPdfCFA(bordereau.totalInvoiceAmount),
+        '',
+        formatPdfCFA(bordereau.totalInsuranceAmount),
+      ],
+    ],
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 7.5,
+      cellPadding: 2,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [15, 23, 42],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 7.4,
+    },
+    footStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+      fontSize: 7.6,
+    },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 7 },
+      1: { cellWidth: 25, fontStyle: 'bold' },
+      2: { cellWidth: 19 },
+      3: { cellWidth: 44 },
+      4: { cellWidth: 24 },
+      5: { halign: 'right', cellWidth: 24 },
+      6: { halign: 'center', cellWidth: 11 },
+      7: { halign: 'right', cellWidth: 28, fontStyle: 'bold', textColor: [15, 118, 110] },
+    },
+  });
+
+  let finalY =
+    (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable
+      ?.finalY || y + 40;
+
+  if (bordereau.notes) {
+    finalY += 5;
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    const noteLines = doc.splitTextToSize(
+      cleanPdfText(`Observations : ${bordereau.notes}`),
+      pageWidth - marginX * 2
+    );
+    doc.text(noteLines, marginX, finalY);
+    finalY += noteLines.length * 3.8;
+  }
+
+  // Payments history table (if any settlements recorded)
+  if (bordereau.payments.length > 0) {
+    finalY += 7;
+    if (finalY + 26 > doc.internal.pageSize.getHeight() - 20) {
+      doc.addPage();
+      finalY = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      cleanPdfText('HISTORIQUE DES RÈGLEMENTS REÇUS'),
+      marginX,
+      finalY
+    );
+    finalY += 2.5;
+
+    autoTable(doc, {
+      startY: finalY,
+      margin: { left: marginX, right: marginX },
+      head: [['Date', 'Mode', 'Référence', 'Enregistré par', 'Montant réglé']],
+      body: bordereau.payments.map((p) => [
+        cleanPdfText(p.date),
+        cleanPdfText(p.method),
+        cleanPdfText(p.reference || '—'),
+        cleanPdfText(p.recordedBy),
+        formatPdfCFA(p.amount),
+      ]),
+      foot: [
+        [
+          '',
+          '',
+          '',
+          cleanPdfText('TOTAL RÉGLÉ / RESTE DÛ'),
+          cleanPdfText(
+            `${formatPdfCFA(bordereau.amountPaid)} (Reste : ${formatPdfCFA(
+              bordereau.balanceDue
+            )})`
+          ),
+        ],
+      ],
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.5,
+        cellPadding: 2,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+        lineWidth: 0.2,
+      },
+      headStyles: {
+        fillColor: [15, 118, 110],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      footStyles: {
+        fillColor: [236, 253, 245],
+        textColor: [4, 120, 87],
+        fontStyle: 'bold',
+      },
+      columnStyles: {
+        0: { cellWidth: 24 },
+        1: { cellWidth: 28 },
+        2: { cellWidth: 40 },
+        3: { cellWidth: 44 },
+        4: { halign: 'right', cellWidth: 46, fontStyle: 'bold' },
+      },
+    });
+
+    finalY =
+      (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable
+        ?.finalY || finalY + 24;
+  }
+
+  renderSignaturesAndFooter(doc, config, finalY, [
+    { title: 'Service Facturation Pharmacie', subtitle: bordereau.createdBy },
+    { title: 'Direction / Comptabilité', subtitle: 'Suivi recouvrement' },
+    { title: 'Accusé Maison d\'Assurance', subtitle: 'Cachet & signature' },
+  ]);
+
+  doc.save(
+    `Bordereau_Assurance_${sanitizeFileName(
+      bordereau.insuranceProviderName
+    )}_${sanitizeFileName(bordereau.id)}.pdf`
   );
 }
 

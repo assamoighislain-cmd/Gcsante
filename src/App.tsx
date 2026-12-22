@@ -28,6 +28,9 @@ import {
   DispensationRecord,
   DocumentHeaderConfig,
   GoodsReceipt,
+  InsuranceBordereau,
+  InsuranceBordereauPayment,
+  InsuranceBordereauStatus,
   InsuranceProvider,
   Invoice,
   ManagedUserAccount,
@@ -245,6 +248,11 @@ const PHARMACY_SUB_ITEMS: {
     id: 'types_prix',
     label: 'Types de prix',
     breadcrumb: 'Grille Tarifaire & Types de Prix de Vente',
+  },
+  {
+    id: 'bordereaux_assurances',
+    label: 'Bordereaux assurances',
+    breadcrumb: 'Recouvrement & Suivi des Règlements Assurances',
   },
   {
     id: 'lieux_stockage',
@@ -835,6 +843,20 @@ export default function App() {
     }
   );
 
+  const [pharmacyInsuranceBordereaux, setPharmacyInsuranceBordereaux] =
+    useState<InsuranceBordereau[]>(() => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved).pharmacyInsuranceBordereaux;
+          if (Array.isArray(parsed)) return parsed as InsuranceBordereau[];
+        }
+      } catch {
+        // ignore
+      }
+      return [];
+    });
+
   const [dispensations, setDispensations] = useState<DispensationRecord[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -916,6 +938,7 @@ export default function App() {
     medications,
     pharmacyInvoices,
     pharmacyReceipts,
+    pharmacyInsuranceBordereaux,
     dispensations,
     threads,
     monthlyStats,
@@ -1214,6 +1237,11 @@ export default function App() {
           if (Array.isArray(cols.pharmacyReceipts)) {
             setPharmacyReceipts(cols.pharmacyReceipts as PharmacyReceipt[]);
           }
+          if (Array.isArray(cols.pharmacyInsuranceBordereaux)) {
+            setPharmacyInsuranceBordereaux(
+              cols.pharmacyInsuranceBordereaux as InsuranceBordereau[]
+            );
+          }
           if (Array.isArray(cols.dispensations)) {
             setDispensations(cols.dispensations as DispensationRecord[]);
           }
@@ -1343,6 +1371,7 @@ export default function App() {
       medications,
       pharmacyInvoices,
       pharmacyReceipts,
+      pharmacyInsuranceBordereaux,
       dispensations,
       threads,
       monthlyStats,
@@ -1373,7 +1402,7 @@ export default function App() {
       void flushRemoteSync();
     }, 600);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, dispensations, threads, monthlyStats, documentHeaderConfig]);
+  }, [authSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig]);
 
   // Flush pending remote changes when tab is hidden or warn before closing unsaved remote edits
   useEffect(() => {
@@ -1462,7 +1491,8 @@ export default function App() {
       sub.id === 'synthese_ventes' ||
       sub.id === 'etat_stock' ||
       sub.id === 'liste_medicaments' ||
-      sub.id === 'types_prix'
+      sub.id === 'types_prix' ||
+      sub.id === 'bordereaux_assurances'
     );
   });
 
@@ -1939,6 +1969,49 @@ export default function App() {
           ? { ...m, revenueTotal: m.revenueTotal + target.subtotal }
           : m
       )
+    );
+  };
+
+  const handleCreateInsuranceBordereau = (bordereau: InsuranceBordereau) => {
+    setPharmacyInsuranceBordereaux((prev) => [bordereau, ...prev]);
+  };
+
+  const handleRecordInsuranceBordereauPayment = (
+    bordereauId: string,
+    payment: InsuranceBordereauPayment
+  ) => {
+    setPharmacyInsuranceBordereaux((prev) =>
+      prev.map((b) => {
+        if (b.id !== bordereauId) return b;
+        const nextPayments = [...b.payments, payment];
+        const nextAmountPaid = nextPayments.reduce(
+          (sum, p) => sum + p.amount,
+          0
+        );
+        const nextBalanceDue = Math.max(
+          0,
+          b.totalInsuranceAmount - nextAmountPaid
+        );
+        const nextStatus: InsuranceBordereauStatus =
+          nextBalanceDue === 0
+            ? 'Réglé'
+            : nextAmountPaid > 0
+            ? 'Partiellement réglé'
+            : 'Émis / En attente';
+        return {
+          ...b,
+          payments: nextPayments,
+          amountPaid: nextAmountPaid,
+          balanceDue: nextBalanceDue,
+          status: nextStatus,
+        };
+      })
+    );
+  };
+
+  const handleDeleteInsuranceBordereau = (bordereauId: string) => {
+    setPharmacyInsuranceBordereaux((prev) =>
+      prev.filter((b) => !(b.id === bordereauId && b.payments.length === 0))
     );
   };
 
@@ -2609,6 +2682,7 @@ export default function App() {
     setMedications(INITIAL_MEDICATIONS);
     setPharmacyInvoices(INITIAL_PHARMACY_INVOICES);
     setPharmacyReceipts(INITIAL_PHARMACY_RECEIPTS);
+    setPharmacyInsuranceBordereaux([]);
     setDispensations(INITIAL_DISPENSATIONS);
     setThreads(INITIAL_THREADS);
     setMonthlyStats(INITIAL_MONTHLY_STATS);
@@ -3307,6 +3381,8 @@ export default function App() {
               manualStockMovements={manualStockMovements}
               pharmacyInvoices={pharmacyInvoices}
               pharmacyReceipts={pharmacyReceipts}
+              insuranceProviders={insuranceProviders}
+              insuranceBordereaux={pharmacyInsuranceBordereaux}
               dispensations={dispensations}
               patients={patients}
               practitioners={practitioners}
@@ -3316,6 +3392,11 @@ export default function App() {
               onDeletePharmacyInvoice={handleDeletePharmacyInvoice}
               onCancelPharmacyInvoice={handleCancelPharmacyInvoice}
               onSettlePharmacyInvoice={handleSettlePharmacyInvoice}
+              onCreateInsuranceBordereau={handleCreateInsuranceBordereau}
+              onRecordInsuranceBordereauPayment={
+                handleRecordInsuranceBordereauPayment
+              }
+              onDeleteInsuranceBordereau={handleDeleteInsuranceBordereau}
               onRestockMedication={handleRestockMedication}
               onAddMedicationBatch={handleAddMedicationBatch}
               onCreateCatalogMedication={handleCreateCatalogMedication}

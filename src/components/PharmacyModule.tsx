@@ -38,6 +38,9 @@ import {
   DispensationRecord,
   DocumentHeaderConfig,
   GoodsReceipt,
+  InsuranceBordereau,
+  InsuranceBordereauPayment,
+  InsuranceProvider,
   ManualStockMovement,
   MedicationBatch,
   MedicationCatalogItem,
@@ -73,6 +76,7 @@ import { PharmacySalesSummaryView } from './PharmacySalesSummaryView';
 import { PharmacyStockExcelImportModal } from './PharmacyStockExcelImportModal';
 import { PharmacyPatientBarcodeModal } from './PharmacyPatientBarcodeModal';
 import { PharmacyPriceTypesView } from './PharmacyPriceTypesView';
+import { PharmacyInsuranceBordereauView } from './PharmacyInsuranceBordereauView';
 import { StockExcelImportPayload } from '../utils/pharmacyExcelImport';
 
 interface PharmacyModuleProps {
@@ -94,6 +98,8 @@ interface PharmacyModuleProps {
   manualStockMovements: ManualStockMovement[];
   pharmacyInvoices: PharmacyInvoice[];
   pharmacyReceipts: PharmacyReceipt[];
+  insuranceProviders: InsuranceProvider[];
+  insuranceBordereaux: InsuranceBordereau[];
   dispensations: DispensationRecord[];
   patients: Patient[];
   practitioners: Practitioner[];
@@ -111,6 +117,12 @@ interface PharmacyModuleProps {
     receipt: PharmacyReceipt,
     dispensation: DispensationRecord
   ) => void;
+  onCreateInsuranceBordereau: (bordereau: InsuranceBordereau) => void;
+  onRecordInsuranceBordereauPayment: (
+    bordereauId: string,
+    payment: InsuranceBordereauPayment
+  ) => void;
+  onDeleteInsuranceBordereau: (bordereauId: string) => void;
   onRestockMedication: (medicationId: string, addedQty: number) => void;
   onAddMedicationBatch: (batch: MedicationBatch) => void;
   onCreateCatalogMedication: (
@@ -153,6 +165,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   manualStockMovements,
   pharmacyInvoices,
   pharmacyReceipts,
+  insuranceProviders,
+  insuranceBordereaux,
   dispensations,
   patients,
   practitioners,
@@ -162,6 +176,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   onDeletePharmacyInvoice,
   onCancelPharmacyInvoice,
   onSettlePharmacyInvoice,
+  onCreateInsuranceBordereau,
+  onRecordInsuranceBordereauPayment,
+  onDeleteInsuranceBordereau,
   onRestockMedication,
   onAddMedicationBatch,
   onCreateCatalogMedication,
@@ -1107,6 +1124,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       grossMargin: draftGrossMargin,
       insuranceCoverageRate: coverageRate,
       insuranceAmount: draftInsuranceAmount,
+      insuranceProvider: selectedPatientForBilling.insuranceProvider,
+      insuranceNumber: selectedPatientForBilling.insuranceNumber,
       patientPayable: draftPatientPayable,
       status,
       ...(status === 'En attente Caisse Pharmacie'
@@ -1937,6 +1956,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             {activeSubTab === 'etat_stock' && 'État du stock'}
             {activeSubTab === 'liste_medicaments' && 'Liste des médicaments'}
             {activeSubTab === 'types_prix' && 'Types de prix'}
+            {activeSubTab === 'bordereaux_assurances' &&
+              'Bordereaux assurances'}
             {activeSubTab === 'lieux_stockage' && 'Lieux de stockage'}
           </h1>
         </div>
@@ -4659,6 +4680,20 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
           visibleStorageLocationNames={visibleStorageLocationNames}
           priceTypeSuggestions={PRICE_TYPE_SUGGESTIONS}
           onUpdateCatalogMedication={onUpdateCatalogMedication}
+        />
+      )}
+
+      {activeSubTab === 'bordereaux_assurances' && (
+        <PharmacyInsuranceBordereauView
+          activeUser={activeUser}
+          documentHeaderConfig={documentHeaderConfig}
+          insuranceProviders={insuranceProviders}
+          patients={patients}
+          pharmacyInvoices={pharmacyInvoices}
+          bordereaux={insuranceBordereaux}
+          onCreateBordereau={onCreateInsuranceBordereau}
+          onRecordPayment={onRecordInsuranceBordereauPayment}
+          onDeleteBordereau={onDeleteInsuranceBordereau}
         />
       )}
 

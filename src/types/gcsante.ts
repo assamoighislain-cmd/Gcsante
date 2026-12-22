@@ -32,6 +32,7 @@ export type PharmacySubTab =
   | 'etat_stock'
   | 'liste_medicaments'
   | 'types_prix'
+  | 'bordereaux_assurances'
   | 'lieux_stockage';
 
 export interface ManagedUserAccount {
@@ -564,6 +565,8 @@ export interface PharmacyInvoice {
   grossMargin?: number;
   insuranceCoverageRate: number;
   insuranceAmount: number;
+  insuranceProvider?: string;
+  insuranceNumber?: string;
   patientPayable: number;
   status: PharmacyInvoiceStatus;
   validatedAt?: string;
@@ -572,6 +575,52 @@ export interface PharmacyInvoice {
   cancelledBy?: string;
   cancellationReason?: string;
   pharmacyReceiptId?: string;
+}
+
+export type InsuranceBordereauStatus =
+  | 'Émis / En attente'
+  | 'Partiellement réglé'
+  | 'Réglé';
+
+export interface InsuranceBordereauPayment {
+  id: string;
+  date: string; // YYYY-MM-DD
+  amount: number; // FCFA
+  method: 'Virement' | 'Chèque' | 'Espèces' | 'Mobile Money';
+  reference?: string;
+  note?: string;
+  recordedBy: string;
+}
+
+export interface InsuranceBordereauItem {
+  pharmacyInvoiceId: string;
+  invoiceDate: string; // YYYY-MM-DD HH:mm
+  patientId: string;
+  patientName: string;
+  insuranceNumber: string;
+  subtotal: number;
+  coverageRate: number;
+  insuranceAmount: number;
+  patientPayable: number;
+  receiptId?: string;
+}
+
+export interface InsuranceBordereau {
+  id: string; // Ex: BDA-2026-001
+  insuranceProviderName: string;
+  insuranceProviderId?: string;
+  periodStart: string; // YYYY-MM-DD
+  periodEnd: string; // YYYY-MM-DD
+  createdAt: string; // YYYY-MM-DD HH:mm
+  createdBy: string;
+  items: InsuranceBordereauItem[];
+  totalInvoiceAmount: number;
+  totalInsuranceAmount: number;
+  amountPaid: number;
+  balanceDue: number;
+  payments: InsuranceBordereauPayment[];
+  status: InsuranceBordereauStatus;
+  notes?: string;
 }
 
 export interface PharmacyReceipt {
