@@ -56,3 +56,12 @@ ALTER TABLE public.gcsante_admin_credentials ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.gcsante_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.gcsante_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.gcsante_state_collections ENABLE ROW LEVEL SECURITY;
+
+-- Droits explicites pour le rôle serveur utilisé par SUPABASE_SERVICE_ROLE_KEY (service_role / sb_secret_)
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON TABLE
+  public.gcsante_admin_credentials,
+  public.gcsante_users,
+  public.gcsante_sessions,
+  public.gcsante_state_collections
+TO service_role;

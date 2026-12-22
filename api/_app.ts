@@ -159,14 +159,18 @@ function formatSupabaseWriteError(
 ): string {
   const code = err?.code || '';
   const msg = (err?.message || '').toLowerCase();
+  if (SUPABASE_KEY_HINT === 'publishable_key') {
+    return 'Clé publique détectée (sb_publishable_) : la variable SUPABASE_SERVICE_ROLE_KEY reçue par le serveur commence encore par sb_publishable_. Remplacez-la par la clé serveur (sb_secret_ ou service_role), enregistrez les Secrets, puis redémarrez/redéployez.';
+  }
+  if (SUPABASE_KEY_HINT === 'anon_jwt') {
+    return 'Clé publique détectée (rôle anon) : la variable SUPABASE_SERVICE_ROLE_KEY reçue par le serveur est encore une clé JWT publique (anon). Remplacez-la par la clé serveur (service_role ou sb_secret_), enregistrez les Secrets, puis redémarrez/redéployez.';
+  }
   if (
-    SUPABASE_KEY_HINT === 'publishable_key' ||
-    SUPABASE_KEY_HINT === 'anon_jwt' ||
     code === '42501' ||
     msg.includes('row-level security') ||
     msg.includes('permission denied')
   ) {
-    return 'Clé Supabase insuffisante : remplacez la clé publique (anon / sb_publishable_) par la clé serveur (service_role / sb_secret_) dans SUPABASE_SERVICE_ROLE_KEY, puis redéployez.';
+    return 'Accès refusé par Supabase (code 42501 / permission denied) : vérifiez que la clé utilisée correspond bien au projet SUPABASE_URL et exécutez le script supabase/schema.sql mis à jour (droits service_role) dans Supabase → SQL Editor.';
   }
   if (
     code === '42P01' ||
