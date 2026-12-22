@@ -222,6 +222,7 @@ const ALLOWED_STATE_COLLECTIONS = new Set<string>([
   'threads',
   'monthlyStats',
   'documentHeaderConfig',
+  'patientCounterConfig',
 ]);
 
 function hashSessionToken(token: string): string {

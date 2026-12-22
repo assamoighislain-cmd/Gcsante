@@ -25,10 +25,12 @@ import {
   InsuranceProvider,
   NavigationTab,
   Patient,
+  PatientCounterConfig,
   Practitioner,
   VitalSigns,
 } from '../types/gcsante';
 import { generatePatientBarcode } from '../data/initialData';
+import { resolveNextPatientId } from '../utils/patientCounter';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 import { printDocumentWithLayout } from '../utils/documentLayoutEngine';
 
@@ -38,6 +40,7 @@ interface PatientsModuleProps {
   insuranceProviders: InsuranceProvider[];
   practitioners: Practitioner[];
   documentHeaderConfig: DocumentHeaderConfig;
+  patientCounterConfig?: PatientCounterConfig;
   activeUserName: string;
   onAddPatient: (patient: Patient) => void;
   onUpdatePatient: (patient: Patient) => void;
@@ -85,6 +88,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   insuranceProviders,
   practitioners,
   documentHeaderConfig,
+  patientCounterConfig,
   activeUserName,
   onAddPatient,
   onUpdatePatient,
@@ -92,6 +96,10 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   onUpdateInsuranceProvider,
   onNavigateWithPatient,
 }) => {
+  const nextPatientCounter = useMemo(
+    () => resolveNextPatientId(patients, patientCounterConfig),
+    [patients, patientCounterConfig]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | Patient['status']>(
     'ALL'
@@ -191,12 +199,12 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   >(null);
   const [showVitalsHistory, setShowVitalsHistory] = useState(true);
   const [vitalsSavedMessage, setVitalsSavedMessage] = useState('');
-  const [vBp, setVBp] = useState('120/80 mmHg');
-  const [vHr, setVHr] = useState<number>(74);
-  const [vTemp, setVTemp] = useState<number>(37.0);
-  const [vSpo2, setVSpo2] = useState<number>(98);
-  const [vRespRate, setVRespRate] = useState<string>('16');
-  const [vWeight, setVWeight] = useState<number>(70);
+  const [vBp, setVBp] = useState('');
+  const [vHr, setVHr] = useState<string>('');
+  const [vTemp, setVTemp] = useState<string>('');
+  const [vSpo2, setVSpo2] = useState<string>('');
+  const [vRespRate, setVRespRate] = useState<string>('');
+  const [vWeight, setVWeight] = useState<string>('');
   const [vHeight, setVHeight] = useState<string>('');
   const [vGlucose, setVGlucose] = useState<string>('');
   const [vRecordedAt, setVRecordedAt] = useState<string>(
@@ -244,17 +252,27 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   const handleOpenVitalsEditor = (p: Patient) => {
     setEditingVitalIndex(null);
     setPendingDeleteVitalIndex(null);
-    const hasValidVitals = p.vitals && p.vitals.recordedAt !== 'Aucun relevé';
-    setVBp(hasValidVitals ? p.vitals.bp || '120/80 mmHg' : '120/80 mmHg');
-    setVHr(hasValidVitals ? p.vitals.heartRate || 74 : 74);
-    setVTemp(hasValidVitals ? p.vitals.temperature || 37.0 : 37.0);
-    setVSpo2(hasValidVitals ? p.vitals.spo2 || 98 : 98);
+    const hasValidVitals = Boolean(
+      p.vitals && p.vitals.recordedAt !== 'Aucun relevé'
+    );
+    setVBp(hasValidVitals ? p.vitals.bp || '' : '');
+    setVHr(
+      hasValidVitals && p.vitals.heartRate ? String(p.vitals.heartRate) : ''
+    );
+    setVTemp(
+      hasValidVitals && p.vitals.temperature
+        ? String(p.vitals.temperature)
+        : ''
+    );
+    setVSpo2(hasValidVitals && p.vitals.spo2 ? String(p.vitals.spo2) : '');
     setVRespRate(
       hasValidVitals && typeof p.vitals.respiratoryRate === 'number'
         ? String(p.vitals.respiratoryRate)
-        : '16'
+        : ''
     );
-    setVWeight(hasValidVitals ? p.vitals.weight || 70 : 70);
+    setVWeight(
+      hasValidVitals && p.vitals.weight ? String(p.vitals.weight) : ''
+    );
     setVHeight(
       hasValidVitals && typeof p.vitals.height === 'number'
         ? String(p.vitals.height)
@@ -275,16 +293,16 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   const handleEditVitalRecord = (entry: VitalSigns, index: number) => {
     setPendingDeleteVitalIndex(null);
     setEditingVitalIndex(index);
-    setVBp(entry.bp || '120/80 mmHg');
-    setVHr(entry.heartRate || 0);
-    setVTemp(entry.temperature || 37.0);
-    setVSpo2(entry.spo2 || 98);
+    setVBp(entry.bp && entry.bp !== '—' ? entry.bp : '');
+    setVHr(entry.heartRate ? String(entry.heartRate) : '');
+    setVTemp(entry.temperature ? String(entry.temperature) : '');
+    setVSpo2(entry.spo2 ? String(entry.spo2) : '');
     setVRespRate(
       typeof entry.respiratoryRate === 'number'
         ? String(entry.respiratoryRate)
         : ''
     );
-    setVWeight(entry.weight || 0);
+    setVWeight(entry.weight ? String(entry.weight) : '');
     setVHeight(typeof entry.height === 'number' ? String(entry.height) : '');
     setVGlucose(
       typeof entry.bloodGlucose === 'number' ? String(entry.bloodGlucose) : ''
@@ -328,7 +346,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     if (!selectedPatient) return;
 
     const newEntry: VitalSigns = {
-      bp: vBp.trim() || '120/80 mmHg',
+      bp: vBp.trim(),
       heartRate: Number(vHr) || 0,
       temperature: Number(vTemp) || 0,
       spo2: Number(vSpo2) || 0,
@@ -537,18 +555,18 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   const handleCreatePatient = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFullName.trim()) return;
-    const nextNum = 101 + patients.length;
-    const newId = `PAT-2026-0${nextNum}`;
+    const { nextId: newId } = resolveNextPatientId(
+      patients,
+      patientCounterConfig
+    );
     const today = new Date().toISOString().slice(0, 10);
-    const nowDisplay = formatDateTimeDisplay(getNowLocalDateTimeInput());
-    const initialVitals: VitalSigns = {
-      bp: '120/78 mmHg',
-      heartRate: 72,
-      temperature: 36.8,
-      spo2: 99,
-      weight: 68.0,
-      recordedBy: activeUserName,
-      recordedAt: nowDisplay,
+    const emptyVitals: VitalSigns = {
+      bp: '—',
+      heartRate: 0,
+      temperature: 0,
+      spo2: 0,
+      weight: 0,
+      recordedAt: 'Aucun relevé',
     };
     const created: Patient = {
       id: newId,
@@ -577,8 +595,8 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
             .map((s) => s.trim())
             .filter(Boolean)
         : ['Aucune'],
-      vitals: initialVitals,
-      vitalsHistory: [initialVitals],
+      vitals: emptyVitals,
+      vitalsHistory: [],
       lastVisit: today,
       status: 'Actif',
       clinicalNotes: [
@@ -978,7 +996,8 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                           min={20}
                           max={250}
                           value={vHr}
-                          onChange={(e) => setVHr(Number(e.target.value))}
+                          onChange={(e) => setVHr(e.target.value)}
+                          placeholder="Ex: 74"
                           className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
                         />
                       </div>
@@ -993,7 +1012,8 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                           min={30}
                           max={45}
                           value={vTemp}
-                          onChange={(e) => setVTemp(Number(e.target.value))}
+                          onChange={(e) => setVTemp(e.target.value)}
+                          placeholder="Ex: 37.0"
                           className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
                         />
                       </div>
@@ -1007,7 +1027,8 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                           min={50}
                           max={100}
                           value={vSpo2}
-                          onChange={(e) => setVSpo2(Number(e.target.value))}
+                          onChange={(e) => setVSpo2(e.target.value)}
+                          placeholder="Ex: 98"
                           className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
                         />
                       </div>
@@ -1021,7 +1042,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                           max={80}
                           value={vRespRate}
                           onChange={(e) => setVRespRate(e.target.value)}
-                          placeholder="16"
+                          placeholder="Ex: 16"
                           className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
                         />
                       </div>
@@ -1036,7 +1057,8 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                           min={0.5}
                           max={350}
                           value={vWeight}
-                          onChange={(e) => setVWeight(Number(e.target.value))}
+                          onChange={(e) => setVWeight(e.target.value)}
+                          placeholder="Ex: 70"
                           className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
                         />
                       </div>
@@ -1512,6 +1534,26 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
             </div>
 
             <form onSubmit={handleCreatePatient} className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-xs text-slate-600">
+                  N° de dossier attribué :{' '}
+                  <span className="font-mono font-bold text-slate-900 text-sm ml-1">
+                    {nextPatientCounter.nextId}
+                  </span>
+                </div>
+                <span
+                  className={`text-[11px] font-medium px-2 py-0.5 rounded border ${
+                    nextPatientCounter.isManual
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-teal-50 text-teal-800 border-teal-200'
+                  }`}
+                >
+                  {nextPatientCounter.isManual
+                    ? 'Compteur imposé · Bureau d’entrée'
+                    : 'Numérotation automatique'}
+                </span>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -2375,7 +2417,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                         Tension (TA)
                       </span>
                       <span className="text-sm font-bold text-slate-900">
-                        {selectedPatient.vitals.bp}
+                        {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                          ? '—'
+                          : selectedPatient.vitals.bp}
                       </span>
                     </div>
                     <div className="p-3">
@@ -2383,7 +2427,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                         Fréq. cardiaque
                       </span>
                       <span className="text-sm font-bold text-slate-900">
-                        {selectedPatient.vitals.heartRate} bpm
+                        {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                          ? '—'
+                          : `${selectedPatient.vitals.heartRate} bpm`}
                       </span>
                     </div>
                     <div className="p-3">
@@ -2391,8 +2437,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                         Température / SpO₂
                       </span>
                       <span className="text-sm font-bold text-slate-900">
-                        {selectedPatient.vitals.temperature} °C ·{' '}
-                        {selectedPatient.vitals.spo2}%
+                        {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                          ? '—'
+                          : `${selectedPatient.vitals.temperature} °C · ${selectedPatient.vitals.spo2}%`}
                       </span>
                     </div>
                     <div className="p-3">
@@ -2400,11 +2447,13 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                         Poids / Taille / IMC
                       </span>
                       <span className="text-sm font-bold text-slate-900">
-                        {selectedPatient.vitals.weight} kg
-                        {selectedPatient.vitals.height
-                          ? ` · ${selectedPatient.vitals.height} cm`
-                          : ''}
-                        {selectedBmi ? ` (${selectedBmi})` : ''}
+                        {selectedPatient.vitals.recordedAt === 'Aucun relevé'
+                          ? '—'
+                          : `${selectedPatient.vitals.weight} kg${
+                              selectedPatient.vitals.height
+                                ? ` · ${selectedPatient.vitals.height} cm`
+                                : ''
+                            }${selectedBmi ? ` (${selectedBmi})` : ''}`}
                       </span>
                     </div>
                   </div>

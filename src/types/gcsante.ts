@@ -704,3 +704,11 @@ export interface MonthlyActivityStat {
     laboratoireImagerie: number;
   };
 }
+
+export interface PatientCounterConfig {
+  prefix: string;
+  year: string;
+  nextNumber: number | null;
+  padLength: number;
+}
+

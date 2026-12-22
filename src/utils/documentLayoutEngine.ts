@@ -263,3 +263,34 @@ export function printDocumentWithLayout(config?: DocumentHeaderConfig): void {
   applyPrintLayoutRules(resolveDocumentLayout(config));
   window.print();
 }
+
+export function printThermalTicket80mm(
+  restoreConfig?: DocumentHeaderConfig
+): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const baseLayout = resolveDocumentLayout(restoreConfig);
+  const ticketLayout: DocumentLayoutConfig = {
+    ...baseLayout,
+    paperFormat: '80mm',
+    orientation: 'portrait',
+    marginTopMm: 2,
+    marginRightMm: 2,
+    marginBottomMm: 3,
+    marginLeftMm: 2,
+    headerAlignment: 'centered',
+    showBorderFrame: false,
+    showPageNumber: false,
+  };
+
+  applyPrintLayoutRules(ticketLayout);
+
+  const restore = () => {
+    applyPrintLayoutRules(baseLayout);
+    window.removeEventListener('afterprint', restore);
+  };
+  window.addEventListener('afterprint', restore);
+
+  window.print();
+  // Fallback restore in case afterprint does not fire in some embedded browsers
+  setTimeout(restore, 1500);
+}

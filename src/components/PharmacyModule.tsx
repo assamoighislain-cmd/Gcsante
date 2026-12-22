@@ -78,6 +78,10 @@ import { PharmacyPatientBarcodeModal } from './PharmacyPatientBarcodeModal';
 import { PharmacyPriceTypesView } from './PharmacyPriceTypesView';
 import { PharmacyInsuranceBordereauView } from './PharmacyInsuranceBordereauView';
 import { StockExcelImportPayload } from '../utils/pharmacyExcelImport';
+import {
+  printThermalTicket80mm,
+  resolveDocumentLayout,
+} from '../utils/documentLayoutEngine';
 
 interface PharmacyModuleProps {
   activeSubTab: PharmacySubTab;
@@ -3880,103 +3884,205 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             </div>
 
             <div className="lg:col-span-7 space-y-4">
-              {selectedReceipt && (
-                <>
-                  <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs text-emerald-800 font-medium">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>
-                        Reçu officiel Service Caisse Pharmacie :{' '}
-                        <strong className="font-mono">{selectedReceipt.id}</strong>
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => window.print()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      Imprimer le Reçu Pharmacie
-                    </button>
-                  </div>
-
-                  <div
-                    id="printable-document"
-                    className="bg-white border border-slate-300 rounded-xl p-8 space-y-5 text-slate-900"
-                  >
-                    <PrintableDocumentHeader
-                      config={documentHeaderConfig}
-                      serviceSubtitle={
-                        documentHeaderConfig.pharmacyCashierHeaderNote
-                      }
-                      documentTitle={`REÇU N° ${selectedReceipt.id}`}
-                      documentDateLabel={`Date : ${selectedReceipt.paidAt}`}
-                    />
-
-                    <div className="grid grid-cols-2 gap-4 text-xs">
-                      <div>
-                        <span className="block text-slate-500">Patient :</span>
-                        <span className="text-sm font-bold text-slate-900">
-                          {selectedReceipt.patientName} ({selectedReceipt.patientId})
+              {selectedReceipt && (() => {
+                const linkedInvoice = pharmacyInvoices.find(
+                  (inv) => inv.id === selectedReceipt.pharmacyInvoiceId
+                );
+                const ticketHeaderConfig: DocumentHeaderConfig = {
+                  ...documentHeaderConfig,
+                  layout: {
+                    ...resolveDocumentLayout(documentHeaderConfig),
+                    paperFormat: '80mm',
+                    orientation: 'portrait',
+                    headerAlignment: 'centered',
+                    showBorderFrame: false,
+                    showPageNumber: false,
+                  },
+                };
+                return (
+                  <>
+                    <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-2 no-print">
+                      <div className="flex items-center gap-2 text-xs text-emerald-800 font-medium">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          Ticket 80 mm :{' '}
+                          <strong className="font-mono">
+                            {selectedReceipt.id}
+                          </strong>
                         </span>
                       </div>
-                      <div className="text-right font-mono tabular-nums">
-                        <span className="block font-sans text-slate-500">
-                          Facture Service Facturation Pharmacie :
-                        </span>
-                        <span className="font-semibold text-slate-900">
-                          {selectedReceipt.pharmacyInvoiceId} · Réf.{' '}
-                          {selectedReceipt.referenceCode}
-                        </span>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          printThermalTicket80mm(documentHeaderConfig)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 shrink-0" />
+                        Imprimer Ticket 80 mm
+                      </button>
                     </div>
 
-                    <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-1 text-xs">
-                      <span className="font-semibold text-slate-700 block">
-                        Médicaments facturés, lots et lieux de stockage :
-                      </span>
-                      <p className="text-slate-900 leading-relaxed">
-                        {selectedReceipt.itemsSummary}
-                      </p>
-                    </div>
+                    <div className="bg-slate-100/80 border border-slate-200 rounded-xl py-6 px-4 flex justify-center print:bg-white print:border-0 print:p-0">
+                      <div
+                        id="printable-document"
+                        className="thermal-ticket-80mm w-[302px] max-w-full bg-white border border-dashed border-slate-400 shadow-sm px-4 py-5 space-y-3 text-[11px] leading-snug text-slate-900"
+                      >
+                        <PrintableDocumentHeader
+                          config={ticketHeaderConfig}
+                          serviceSubtitle={
+                            documentHeaderConfig.pharmacyCashierHeaderNote
+                          }
+                          documentTitle={`TICKET REÇU ${selectedReceipt.id}`}
+                          documentDateLabel={`Le ${selectedReceipt.paidAt}`}
+                        />
 
-                    <div className="grid grid-cols-3 border border-slate-300 rounded-lg divide-x divide-slate-300 font-mono tabular-nums text-xs">
-                      <div className="p-3">
-                        <span className="block font-sans text-[11px] text-slate-500">
-                          Net payé Caisse Pharmacie
-                        </span>
-                        <span className="text-sm font-bold text-slate-900">
-                          {formatCFA(selectedReceipt.amountDue)}
-                        </span>
-                      </div>
-                      <div className="p-3">
-                        <span className="block font-sans text-[11px] text-slate-500">
-                          Montant reçu ({selectedReceipt.paymentMethod})
-                        </span>
-                        <span className="text-sm font-semibold text-slate-900">
-                          {formatCFA(selectedReceipt.amountReceived)}
-                        </span>
-                      </div>
-                      <div className="p-3">
-                        <span className="block font-sans text-[11px] text-slate-500">
-                          Monnaie rendue
-                        </span>
-                        <span className="text-sm font-semibold text-teal-800">
-                          {formatCFA(selectedReceipt.changeReturned)}
-                        </span>
+                        <div className="space-y-1 font-mono text-[10px]">
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Facture :</span>
+                            <span className="font-semibold text-slate-900">
+                              {selectedReceipt.pharmacyInvoiceId}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Réf. :</span>
+                            <span className="text-slate-900">
+                              {selectedReceipt.referenceCode}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Patient :</span>
+                            <span className="font-semibold text-right text-slate-900 truncate">
+                              {selectedReceipt.patientName}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Dossier :</span>
+                            <span className="text-slate-900">
+                              {selectedReceipt.patientId}
+                            </span>
+                          </div>
+                          {selectedReceipt.cashierName && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-slate-500">Caisse :</span>
+                              <span className="text-right text-slate-900 truncate">
+                                {selectedReceipt.cashierName}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="border-t border-dashed border-slate-400 pt-2">
+                          {linkedInvoice && linkedInvoice.items.length > 0 ? (
+                            <table className="w-full text-[10px] font-mono border-collapse">
+                              <thead>
+                                <tr className="border-b border-dashed border-slate-300 text-slate-500">
+                                  <th className="py-1 text-left font-semibold">
+                                    Désignation
+                                  </th>
+                                  <th className="py-1 text-center font-semibold w-8">
+                                    Qté
+                                  </th>
+                                  <th className="py-1 text-right font-semibold">
+                                    Montant
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-dotted divide-slate-200">
+                                {linkedInvoice.items.map((item, idx) => (
+                                  <tr key={`${item.medicationId}-${idx}`}>
+                                    <td className="py-1 pr-1 align-top">
+                                      <div className="font-semibold text-slate-900">
+                                        {item.medicationName}
+                                      </div>
+                                      <div className="text-[9px] text-slate-500">
+                                        {formatCFA(item.unitPrice)} / u.
+                                      </div>
+                                    </td>
+                                    <td className="py-1 text-center align-top tabular-nums">
+                                      {item.quantity}
+                                    </td>
+                                    <td className="py-1 text-right align-top tabular-nums font-semibold whitespace-nowrap">
+                                      {formatCFA(item.unitPrice * item.quantity)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          ) : (
+                            <div className="text-[10px] space-y-1">
+                              <span className="font-semibold text-slate-700 block">
+                                Détail articles :
+                              </span>
+                              <p className="text-slate-900">
+                                {selectedReceipt.itemsSummary}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="border-t border-dashed border-slate-400 pt-2 space-y-1 font-mono tabular-nums text-[10px]">
+                          {linkedInvoice && (
+                            <>
+                              <div className="flex justify-between">
+                                <span className="text-slate-600">Sous-total :</span>
+                                <span>{formatCFA(linkedInvoice.subtotal)}</span>
+                              </div>
+                              {linkedInvoice.insuranceAmount > 0 && (
+                                <div className="flex justify-between text-slate-600">
+                                  <span>
+                                    Assurance ({linkedInvoice.insuranceCoverageRate}
+                                    %) :
+                                  </span>
+                                  <span>
+                                    -{formatCFA(linkedInvoice.insuranceAmount)}
+                                  </span>
+                                </div>
+                              )}
+                            </>
+                          )}
+                          <div className="flex justify-between items-baseline border-y border-dashed border-slate-400 py-1.5 text-[12px] font-bold text-slate-900">
+                            <span>NET PAYÉ</span>
+                            <span>{formatCFA(selectedReceipt.amountDue)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Mode :</span>
+                            <span className="font-semibold">
+                              {selectedReceipt.paymentMethod}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Reçu :</span>
+                            <span>
+                              {formatCFA(selectedReceipt.amountReceived)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Monnaie :</span>
+                            <span className="font-semibold">
+                              {formatCFA(selectedReceipt.changeReturned)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="border-t border-dashed border-slate-400 pt-2.5 text-center space-y-1">
+                          <p className="font-bold text-[10px] uppercase tracking-wider text-slate-800">
+                            Merci de votre confiance
+                          </p>
+                          {documentHeaderConfig.footerLegalNote && (
+                            <p className="text-[9px] text-slate-500 leading-tight">
+                              {documentHeaderConfig.footerLegalNote}
+                            </p>
+                          )}
+                          <p className="text-[9px] font-mono text-slate-400 pt-1">
+                            Format Ticket 80 mm · Visa Caisse
+                          </p>
+                        </div>
                       </div>
                     </div>
-
-                    {documentHeaderConfig.footerLegalNote && (
-                      <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-                        <span>{documentHeaderConfig.footerLegalNote}</span>
-                        <span className="font-mono text-[10px] text-slate-400 shrink-0 ml-4">
-                          Visa Caisse Pharmacie
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>

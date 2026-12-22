@@ -41,6 +41,7 @@ import {
   MonthlyStockClosing,
   NavigationTab,
   Patient,
+  PatientCounterConfig,
   PharmacyInvoice,
   PharmacyReceipt,
   PharmacySubTab,
@@ -97,6 +98,11 @@ import {
   SyncStatusBadge,
   SyncStatusBanner,
 } from './components/SyncStatusIndicator';
+import {
+  DEFAULT_PATIENT_COUNTER_CONFIG,
+  extractPatientSequenceNumber,
+  sanitizePatientCounterConfig,
+} from './utils/patientCounter';
 import {
   applyPrintLayoutRules,
   resolveDocumentLayout,
@@ -902,6 +908,21 @@ export default function App() {
       return INITIAL_DOCUMENT_HEADER_CONFIG;
     });
 
+  const [patientCounterConfig, setPatientCounterConfig] =
+    useState<PatientCounterConfig>(() => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          return sanitizePatientCounterConfig(
+            JSON.parse(saved).patientCounterConfig
+          );
+        }
+      } catch {
+        // ignore
+      }
+      return { ...DEFAULT_PATIENT_COUNTER_CONFIG };
+    });
+
   const remoteSyncEnabledRef = useRef<boolean>(false);
   const isHydratingRemoteRef = useRef<boolean>(false);
   const lastSyncedSnapshotRef = useRef<Record<string, string>>({});
@@ -943,6 +964,7 @@ export default function App() {
     threads,
     monthlyStats,
     documentHeaderConfig,
+    patientCounterConfig,
   });
 
   const latestStateMapRef = useRef<Record<string, unknown>>(
@@ -1259,6 +1281,14 @@ export default function App() {
               cols.documentHeaderConfig as DocumentHeaderConfig
             );
           }
+          if (
+            cols.patientCounterConfig &&
+            typeof cols.patientCounterConfig === 'object'
+          ) {
+            setPatientCounterConfig(
+              sanitizePatientCounterConfig(cols.patientCounterConfig)
+            );
+          }
 
           const snapshot: Record<string, string> = {};
           for (const [k, v] of Object.entries(cols)) {
@@ -1376,6 +1406,7 @@ export default function App() {
       threads,
       monthlyStats,
       documentHeaderConfig,
+      patientCounterConfig,
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateMap));
@@ -1402,7 +1433,7 @@ export default function App() {
       void flushRemoteSync();
     }, 600);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig]);
+  }, [authSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig]);
 
   // Flush pending remote changes when tab is hidden or warn before closing unsaved remote edits
   useEffect(() => {
@@ -1652,6 +1683,17 @@ export default function App() {
   // Patient Handlers
   const handleAddPatient = (newPatient: Patient) => {
     setPatients((prev) => [newPatient, ...prev]);
+    setPatientCounterConfig((prev) => {
+      if (prev.nextNumber === null) return prev;
+      const usedSeq = extractPatientSequenceNumber(
+        newPatient.id,
+        prev.prefix,
+        prev.year
+      );
+      if (usedSeq === null) return prev;
+      const next = Math.max(prev.nextNumber, usedSeq + 1);
+      return next === prev.nextNumber ? prev : { ...prev, nextNumber: next };
+    });
   };
 
   const handleUpdatePatient = (updated: Patient) => {
@@ -2687,6 +2729,7 @@ export default function App() {
     setThreads(INITIAL_THREADS);
     setMonthlyStats(INITIAL_MONTHLY_STATS);
     setDocumentHeaderConfig(INITIAL_DOCUMENT_HEADER_CONFIG);
+    setPatientCounterConfig({ ...DEFAULT_PATIENT_COUNTER_CONFIG });
   };
 
   const currentNav =
@@ -3303,6 +3346,7 @@ export default function App() {
               insuranceProviders={insuranceProviders}
               practitioners={practitioners}
               documentHeaderConfig={documentHeaderConfig}
+              patientCounterConfig={patientCounterConfig}
               activeUserName={activeUser.fullName}
               onAddPatient={handleAddPatient}
               onUpdatePatient={handleUpdatePatient}
@@ -3354,6 +3398,10 @@ export default function App() {
                 patients={patients}
                 practitioners={practitioners}
                 documentHeaderConfig={documentHeaderConfig}
+                patientCounterConfig={patientCounterConfig}
+                onUpdatePatientCounterConfig={(config) =>
+                  setPatientCounterConfig(sanitizePatientCounterConfig(config))
+                }
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onCreateInvoice={handleCreateInvoice}
