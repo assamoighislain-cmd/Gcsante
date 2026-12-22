@@ -890,8 +890,50 @@ export async function createApiApp(): Promise<Express> {
   });
 
   // Health check endpoint for Render / Railway / Fly.io / Cloud Run
-  app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok', service: 'gcsante' });
+  app.get('/api/health', async (_req: Request, res: Response) => {
+    if (!supabase) {
+      res.json({
+        status: 'ok',
+        service: 'gcsante',
+        database: 'not_configured',
+      });
+      return;
+    }
+    if (SUPABASE_KEY_HINT) {
+      res.json({
+        status: 'ok',
+        service: 'gcsante',
+        database: 'error',
+      });
+      return;
+    }
+    try {
+      const { error } = await supabase
+        .from('gcsante_state_collections')
+        .select('collection_key')
+        .limit(1);
+      if (error) {
+        console.error('Healthcheck Supabase check failed:', error.code || 'unknown', error.message);
+        res.json({
+          status: 'ok',
+          service: 'gcsante',
+          database: 'error',
+        });
+        return;
+      }
+      res.json({
+        status: 'ok',
+        service: 'gcsante',
+        database: 'connected',
+      });
+    } catch (err) {
+      console.error('Healthcheck Supabase exception:', err);
+      res.json({
+        status: 'ok',
+        service: 'gcsante',
+        database: 'error',
+      });
+    }
   });
 
   // 1. Auth configuration status (non-sensitive metadata only)
