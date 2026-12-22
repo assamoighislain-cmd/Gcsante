@@ -869,9 +869,9 @@ export const INITIAL_MEDICATION_CATALOG: MedicationCatalogItem[] = [
     defaultUnitPrice: 3500,
     defaultMinThreshold: 25,
     priceTiers: [
-      { id: 'PT-ART-1', label: 'Prix Public', unitPrice: 3500, isDefault: true },
-      { id: 'PT-ART-2', label: 'Assuré / Tiers Payant', unitPrice: 3200 },
-      { id: 'PT-ART-3', label: 'Tarif Urgences', unitPrice: 4000 },
+      { id: 'PT-ART-1', label: 'Prix Catalogue', unitPrice: 3500, isDefault: true },
+      { id: 'PT-ART-2', label: 'Assuré / Tiers Payant', unitPrice: 3200, isDefault: false },
+      { id: 'PT-ART-3', label: 'Tarif Urgences', unitPrice: 4000, isDefault: false },
     ],
     suppliers: [
       { supplierId: 'FOUR-01', supplierName: 'DPCI (Distribution Pharmaceutique CI)', purchasePrice: 2450, supplierRef: 'DP-ART60', leadTimeDays: 2 },
@@ -889,9 +889,9 @@ export const INITIAL_MEDICATION_CATALOG: MedicationCatalogItem[] = [
     defaultUnitPrice: 2800,
     defaultMinThreshold: 25,
     priceTiers: [
-      { id: 'PT-COA-1', label: 'Prix Public', unitPrice: 2800, isDefault: true },
-      { id: 'PT-COA-2', label: 'Programme Palu / Social', unitPrice: 1800 },
-      { id: 'PT-COA-3', label: 'Assuré / Tiers Payant', unitPrice: 2600 },
+      { id: 'PT-COA-1', label: 'Prix Catalogue', unitPrice: 2800, isDefault: true },
+      { id: 'PT-COA-2', label: 'Programme Palu / Social', unitPrice: 1800, isDefault: false },
+      { id: 'PT-COA-3', label: 'Assuré / Tiers Payant', unitPrice: 2600, isDefault: false },
     ],
     suppliers: [
       { supplierId: 'FOUR-01', supplierName: 'DPCI (Distribution Pharmaceutique CI)', purchasePrice: 1950, supplierRef: 'DP-COA80', leadTimeDays: 2 },

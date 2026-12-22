@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Lock,
   Pencil,
   Plus,
   Save,
@@ -29,31 +30,36 @@ interface PharmacyPriceTypesViewProps {
 const formatCFA = (amount: number): string =>
   `${new Intl.NumberFormat('fr-FR').format(Math.round(amount))} FCFA`;
 
-const getNormalizedTiers = (cat: MedicationCatalogItem): MedicationPriceTier[] => {
-  if (Array.isArray(cat.priceTiers) && cat.priceTiers.length > 0) {
-    const valid = cat.priceTiers
-      .filter((t) => t && t.label.trim().length > 0 && Number(t.unitPrice) >= 0)
-      .map((t, idx) => ({
-        id: t.id || `PT-${idx + 1}`,
-        label: t.label.trim(),
-        unitPrice: Number(t.unitPrice) || 0,
-        isDefault: Boolean(t.isDefault),
-      }));
-    if (valid.length > 0) {
-      if (!valid.some((t) => t.isDefault)) {
-        valid[0].isDefault = true;
+const getSecondaryTiers = (
+  cat: MedicationCatalogItem
+): MedicationPriceTier[] => {
+  if (!Array.isArray(cat.priceTiers)) return [];
+  const defaultPrice = Math.max(0, Number(cat.defaultUnitPrice) || 0);
+  return cat.priceTiers
+    .filter((t) => {
+      if (!t || !t.label || !t.label.trim()) return false;
+      const lower = t.label.trim().toLowerCase();
+      if (lower === 'prix catalogue') return false;
+      if (
+        lower === 'prix public' &&
+        (t.isDefault || Math.abs((Number(t.unitPrice) || 0) - defaultPrice) < 0.01)
+      ) {
+        return false;
       }
-      return valid;
-    }
-  }
-  return [
-    {
-      id: 'default',
-      label: 'Prix Public',
-      unitPrice: Number(cat.defaultUnitPrice) || 0,
-      isDefault: true,
-    },
-  ];
+      if (
+        t.isDefault &&
+        Math.abs((Number(t.unitPrice) || 0) - defaultPrice) < 0.01
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((t, idx) => ({
+      id: t.id || `PT-${idx + 1}`,
+      label: t.label.trim(),
+      unitPrice: Math.max(0, Number(t.unitPrice) || 0),
+      isDefault: false,
+    }));
 };
 
 export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
@@ -66,21 +72,32 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [tierFilter, setTierFilter] = useState<'all' | 'multi' | 'single'>('all');
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
-  const [draftTiers, setDraftTiers] = useState<MedicationPriceTier[]>([]);
+  const [draftCatalogPrice, setDraftCatalogPrice] = useState<number>(0);
+  const [draftSecondaryTiers, setDraftSecondaryTiers] = useState<
+    MedicationPriceTier[]
+  >([]);
   const [syncToBatches, setSyncToBatches] = useState<boolean>(true);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const secondarySuggestions = useMemo(
+    () =>
+      priceTypeSuggestions.filter(
+        (s) => s.trim().toLowerCase() !== 'prix catalogue'
+      ),
+    [priceTypeSuggestions]
+  );
+
   const distinctLabels = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(['Prix Catalogue']);
     medicationCatalog.forEach((cat) => {
-      getNormalizedTiers(cat).forEach((t) => set.add(t.label));
+      getSecondaryTiers(cat).forEach((t) => set.add(t.label));
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'));
   }, [medicationCatalog]);
 
   const multiTierCount = useMemo(
     () =>
-      medicationCatalog.filter((cat) => getNormalizedTiers(cat).length > 1)
+      medicationCatalog.filter((cat) => getSecondaryTiers(cat).length > 0)
         .length,
     [medicationCatalog]
   );
@@ -88,11 +105,13 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return medicationCatalog.filter((cat) => {
-      const tiers = getNormalizedTiers(cat);
-      if (tierFilter === 'multi' && tiers.length < 2) return false;
-      if (tierFilter === 'single' && tiers.length !== 1) return false;
+      const secondary = getSecondaryTiers(cat);
+      if (tierFilter === 'multi' && secondary.length === 0) return false;
+      if (tierFilter === 'single' && secondary.length > 0) return false;
       if (!q) return true;
-      const inTiers = tiers.some((t) => t.label.toLowerCase().includes(q));
+      const inTiers =
+        'prix catalogue'.includes(q) ||
+        secondary.some((t) => t.label.toLowerCase().includes(q));
       return (
         cat.name.toLowerCase().includes(q) ||
         cat.dci.toLowerCase().includes(q) ||
@@ -104,68 +123,66 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
 
   const startEditing = (cat: MedicationCatalogItem) => {
     setEditingCatId(cat.id);
-    setDraftTiers(getNormalizedTiers(cat).map((t) => ({ ...t })));
+    setDraftCatalogPrice(Math.max(0, Number(cat.defaultUnitPrice) || 0));
+    setDraftSecondaryTiers(getSecondaryTiers(cat).map((t) => ({ ...t })));
     setSyncToBatches(true);
     setNotice(null);
   };
 
   const cancelEditing = () => {
     setEditingCatId(null);
-    setDraftTiers([]);
+    setDraftSecondaryTiers([]);
   };
 
-  const addDraftTier = () => {
-    setDraftTiers((prev) => {
+  const addSecondaryTier = () => {
+    setDraftSecondaryTiers((prev) => {
       const used = new Set(prev.map((p) => p.label.toLowerCase()));
       const nextLabel =
-        priceTypeSuggestions.find((s) => !used.has(s.toLowerCase())) ||
+        secondarySuggestions.find(
+          (s) =>
+            s.toLowerCase() !== 'prix public' && !used.has(s.toLowerCase())
+        ) ||
+        secondarySuggestions.find((s) => !used.has(s.toLowerCase())) ||
         `Tarif ${prev.length + 1}`;
-      const basePrice =
-        prev.find((p) => p.isDefault)?.unitPrice ?? prev[0]?.unitPrice ?? 0;
       return [
         ...prev,
         {
           id: `PT-${Date.now()}-${prev.length + 1}`,
           label: nextLabel,
-          unitPrice: basePrice,
-          isDefault: prev.length === 0,
+          unitPrice: draftCatalogPrice || 0,
+          isDefault: false,
         },
       ];
     });
   };
 
   const handleSave = (cat: MedicationCatalogItem) => {
-    const cleaned = draftTiers
+    const safeCatalogPrice = Math.max(0, Number(draftCatalogPrice) || 0);
+    const cleanedSecondary: MedicationPriceTier[] = draftSecondaryTiers
       .map((t, idx) => ({
         id: t.id || `PT-${Date.now()}-${idx + 1}`,
         label: t.label.trim(),
         unitPrice: Math.max(0, Number(t.unitPrice) || 0),
-        isDefault: Boolean(t.isDefault),
+        isDefault: false,
       }))
-      .filter((t) => t.label.length > 0);
+      .filter(
+        (t) =>
+          t.label.length > 0 && t.label.toLowerCase() !== 'prix catalogue'
+      );
 
-    const finalTiers: MedicationPriceTier[] =
-      cleaned.length > 0
-        ? cleaned
-        : [
-            {
-              id: 'default',
-              label: 'Prix Public',
-              unitPrice: Math.max(0, Number(cat.defaultUnitPrice) || 0),
-              isDefault: true,
-            },
-          ];
-
-    if (!finalTiers.some((t) => t.isDefault)) {
-      finalTiers[0].isDefault = true;
-    }
-
-    const defaultTier =
-      finalTiers.find((t) => t.isDefault) || finalTiers[0];
+    const finalTiers: MedicationPriceTier[] = [
+      {
+        id: 'catalog-default',
+        label: 'Prix Catalogue',
+        unitPrice: safeCatalogPrice,
+        isDefault: true,
+      },
+      ...cleanedSecondary,
+    ];
 
     const updatedCatalog: MedicationCatalogItem = {
       ...cat,
-      defaultUnitPrice: defaultTier.unitPrice,
+      defaultUnitPrice: safeCatalogPrice,
       priceTiers: finalTiers,
     };
 
@@ -178,15 +195,15 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
       if (!visibleStorageLocationNames.has(batch.storageLocation)) return batch;
       return {
         ...batch,
-        unitPrice: defaultTier.unitPrice,
+        unitPrice: safeCatalogPrice,
       };
     });
 
     onUpdateCatalogMedication(updatedCatalog, updatedBatches);
     setEditingCatId(null);
-    setDraftTiers([]);
+    setDraftSecondaryTiers([]);
     setNotice(
-      `Types de prix enregistrés pour « ${cat.name} » (${finalTiers.length} tarif(s) configuré(s), défaut : ${defaultTier.label} à ${formatCFA(defaultTier.unitPrice)}).`
+      `Tarifs enregistrés pour « ${cat.name} » : Prix Catalogue par défaut (${formatCFA(safeCatalogPrice)}) et ${cleanedSecondary.length} autre(s) type(s) de prix non par défaut.`
     );
   };
 
@@ -204,7 +221,7 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs font-medium text-slate-500">
-            Avec plusieurs types de prix
+            Avec autres types de prix
           </p>
           <p className="text-2xl font-bold text-teal-800 font-mono tabular-nums mt-1">
             {multiTierCount}
@@ -232,7 +249,7 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
               Gestion des Types de Prix de Vente ({filteredCatalog.length})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Configurez un ou plusieurs tarifs par médicament (ex : Prix Public, Assuré / Tiers Payant, Mutualiste, Urgences, Social).
+              Seul le <strong>Prix Catalogue</strong> est défini par défaut. Les autres types de prix sont secondaires et ne sont jamais par défaut.
             </p>
           </div>
 
@@ -256,8 +273,8 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
               className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
             >
               <option value="all">Tous les médicaments</option>
-              <option value="multi">Multi-tarifs uniquement</option>
-              <option value="single">Tarif unique uniquement</option>
+              <option value="multi">Avec autres types de prix</option>
+              <option value="single">Prix catalogue seul</option>
             </select>
           </div>
         </div>
@@ -279,7 +296,7 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
         )}
 
         <datalist id="gcsante-price-types-tab-suggestions">
-          {priceTypeSuggestions.map((s) => (
+          {secondarySuggestions.map((s) => (
             <option key={s} value={s} />
           ))}
         </datalist>
@@ -290,8 +307,8 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
               <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
                 <th className="py-3 px-4">Code CIP</th>
                 <th className="py-3 px-4">Médicament & Forme</th>
-                <th className="py-3 px-4">Types de prix configurés</th>
-                <th className="py-3 px-4 text-right">Tarif par défaut</th>
+                <th className="py-3 px-4">Prix Catalogue (Par défaut)</th>
+                <th className="py-3 px-4">Autres types de prix (Secondaires)</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -307,9 +324,7 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
                 </tr>
               ) : (
                 filteredCatalog.map((cat) => {
-                  const tiers = getNormalizedTiers(cat);
-                  const defTier =
-                    tiers.find((t) => t.isDefault) || tiers[0];
+                  const secondary = getSecondaryTiers(cat);
                   const isEditing = editingCatId === cat.id;
 
                   return (
@@ -335,39 +350,37 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
                             DCI : {cat.dci} · {cat.formDosage}
                           </div>
                         </td>
-                        <td className="py-3 px-4">
-                          <div className="space-y-1">
-                            {tiers.map((tier) => (
-                              <div
-                                key={tier.id}
-                                className="flex items-center gap-2 text-[11px]"
-                              >
-                                <span
-                                  className={
-                                    tier.isDefault
-                                      ? 'font-semibold text-teal-800'
-                                      : 'text-slate-600'
-                                  }
-                                >
-                                  {tier.label}
-                                  {tier.isDefault ? ' (Défaut)' : ''} :
-                                </span>
-                                <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                                  {formatCFA(tier.unitPrice)}
-                                </span>
-                              </div>
-                            ))}
+                        <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
+                          <div className="font-bold text-teal-800">
+                            {formatCFA(cat.defaultUnitPrice)}
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-sans inline-flex items-center gap-1">
+                            <Lock className="w-2.5 h-2.5" />
+                            Prix par défaut
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums">
-                          <div className="font-bold text-slate-900">
-                            {formatCFA(defTier.unitPrice)}
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-sans">
-                            {tiers.length > 1
-                              ? `${tiers.length} tarifs définis`
-                              : 'Tarif unique'}
-                          </div>
+                        <td className="py-3 px-4">
+                          {secondary.length === 0 ? (
+                            <span className="text-[11px] text-slate-400">
+                              Aucun autre type de prix
+                            </span>
+                          ) : (
+                            <div className="space-y-1">
+                              {secondary.map((tier) => (
+                                <div
+                                  key={tier.id}
+                                  className="flex items-center gap-2 text-[11px]"
+                                >
+                                  <span className="text-slate-600">
+                                    {tier.label} :
+                                  </span>
+                                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                                    {formatCFA(tier.unitPrice)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           {isEditing ? (
@@ -395,125 +408,142 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
                       {isEditing && (
                         <tr className="bg-teal-50/30">
                           <td colSpan={5} className="p-4 border-t border-teal-200">
-                            <div className="space-y-3 max-w-3xl">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                  <h3 className="text-xs font-bold text-slate-900">
-                                    Édition des types de prix — {cat.name}
-                                  </h3>
-                                  <p className="text-[11px] text-slate-600">
-                                    Ajoutez autant de tarifs que nécessaire et sélectionnez le prix appliqué par défaut.
-                                  </p>
+                            <div className="space-y-4 max-w-3xl">
+                              {/* Prix Catalogue verrouillé par défaut */}
+                              <div className="p-3 bg-white border border-teal-200 rounded-lg grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                <div className="sm:col-span-5">
+                                  <div className="text-xs font-semibold text-teal-900 flex items-center gap-1.5">
+                                    <Lock className="w-3.5 h-3.5 text-teal-700" />
+                                    Prix Catalogue
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Seul tarif appliqué par défaut
+                                  </div>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={addDraftTier}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-teal-800 bg-white border border-teal-300 hover:bg-teal-50 rounded-lg cursor-pointer"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  Ajouter un type de prix
-                                </button>
+                                <div className="sm:col-span-4">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={50}
+                                    value={draftCatalogPrice}
+                                    onChange={(e) =>
+                                      setDraftCatalogPrice(
+                                        Number(e.target.value)
+                                      )
+                                    }
+                                    className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold tabular-nums bg-white border border-teal-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                  />
+                                </div>
+                                <div className="sm:col-span-3 text-right text-[11px] font-semibold text-teal-800">
+                                  Par défaut
+                                </div>
                               </div>
 
-                              <div className="space-y-2">
-                                <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[11px] font-semibold text-slate-600 px-1">
-                                  <div className="sm:col-span-5">
-                                    Libellé du type de prix
+                              {/* Autres types de prix (jamais par défaut) */}
+                              <div className="space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <h3 className="text-xs font-bold text-slate-900">
+                                      Autres types de prix ({draftSecondaryTiers.length})
+                                    </h3>
+                                    <p className="text-[11px] text-slate-600">
+                                      Ces tarifs ne sont jamais définis par défaut ; ils sont sélectionnables manuellement à la facturation.
+                                    </p>
                                   </div>
-                                  <div className="sm:col-span-4">
-                                    Prix de vente (FCFA)
-                                  </div>
-                                  <div className="sm:col-span-3 text-right">
-                                    Par défaut / Action
-                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={addSecondaryTier}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-teal-800 bg-white border border-teal-300 hover:bg-teal-50 rounded-lg cursor-pointer"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    Ajouter un type de prix
+                                  </button>
                                 </div>
 
-                                {draftTiers.map((tier, idx) => (
-                                  <div
-                                    key={tier.id}
-                                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
-                                  >
-                                    <div className="sm:col-span-5">
-                                      <input
-                                        type="text"
-                                        list="gcsante-price-types-tab-suggestions"
-                                        value={tier.label}
-                                        onChange={(e) => {
-                                          const copy = [...draftTiers];
-                                          copy[idx] = {
-                                            ...copy[idx],
-                                            label: e.target.value,
-                                          };
-                                          setDraftTiers(copy);
-                                        }}
-                                        placeholder="Ex: Prix Public, Assuré..."
-                                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
-                                      />
+                                {draftSecondaryTiers.length === 0 ? (
+                                  <p className="text-[11px] text-slate-500 italic px-1">
+                                    Aucun autre type de prix configuré. Seul le Prix Catalogue par défaut s’applique.
+                                  </p>
+                                ) : (
+                                  <div className="space-y-2">
+                                    <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[11px] font-semibold text-slate-600 px-1">
+                                      <div className="sm:col-span-5">
+                                        Libellé du type de prix
+                                      </div>
+                                      <div className="sm:col-span-4">
+                                        Prix de vente (FCFA)
+                                      </div>
+                                      <div className="sm:col-span-3 text-right">
+                                        Statut / Action
+                                      </div>
                                     </div>
-                                    <div className="sm:col-span-4">
-                                      <input
-                                        type="number"
-                                        min={0}
-                                        step={50}
-                                        value={tier.unitPrice}
-                                        onChange={(e) => {
-                                          const copy = [...draftTiers];
-                                          copy[idx] = {
-                                            ...copy[idx],
-                                            unitPrice: Number(e.target.value),
-                                          };
-                                          setDraftTiers(copy);
-                                        }}
-                                        className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
-                                      />
-                                    </div>
-                                    <div className="sm:col-span-3 flex items-center justify-end gap-3">
-                                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
-                                        <input
-                                          type="radio"
-                                          name={`price-tier-default-${cat.id}`}
-                                          checked={Boolean(tier.isDefault)}
-                                          onChange={() =>
-                                            setDraftTiers((prev) =>
-                                              prev.map((item, i) => ({
-                                                ...item,
-                                                isDefault: i === idx,
-                                              }))
-                                            )
-                                          }
-                                          className="text-teal-700 focus:ring-teal-600"
-                                        />
-                                        Défaut
-                                      </label>
-                                      {draftTiers.length > 1 && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setDraftTiers((prev) => {
-                                              const next = prev.filter(
-                                                (_, i) => i !== idx
-                                              );
-                                              if (
-                                                next.length > 0 &&
-                                                !next.some((p) => p.isDefault)
-                                              ) {
-                                                next[0] = {
-                                                  ...next[0],
-                                                  isDefault: true,
-                                                };
-                                              }
-                                              return next;
-                                            })
-                                          }
-                                          aria-label="Supprimer ce type de prix"
-                                          className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      )}
-                                    </div>
+
+                                    {draftSecondaryTiers.map((tier, idx) => (
+                                      <div
+                                        key={tier.id}
+                                        className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                                      >
+                                        <div className="sm:col-span-5">
+                                          <input
+                                            type="text"
+                                            list="gcsante-price-types-tab-suggestions"
+                                            value={tier.label}
+                                            onChange={(e) => {
+                                              const copy = [
+                                                ...draftSecondaryTiers,
+                                              ];
+                                              copy[idx] = {
+                                                ...copy[idx],
+                                                label: e.target.value,
+                                              };
+                                              setDraftSecondaryTiers(copy);
+                                            }}
+                                            placeholder="Ex: Assuré, Mutualiste, Urgences..."
+                                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                          />
+                                        </div>
+                                        <div className="sm:col-span-4">
+                                          <input
+                                            type="number"
+                                            min={0}
+                                            step={50}
+                                            value={tier.unitPrice}
+                                            onChange={(e) => {
+                                              const copy = [
+                                                ...draftSecondaryTiers,
+                                              ];
+                                              copy[idx] = {
+                                                ...copy[idx],
+                                                unitPrice: Number(
+                                                  e.target.value
+                                                ),
+                                              };
+                                              setDraftSecondaryTiers(copy);
+                                            }}
+                                            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                          />
+                                        </div>
+                                        <div className="sm:col-span-3 flex items-center justify-end gap-3">
+                                          <span className="text-[11px] text-slate-500">
+                                            Non par défaut
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setDraftSecondaryTiers((prev) =>
+                                                prev.filter((_, i) => i !== idx)
+                                              )
+                                            }
+                                            aria-label="Supprimer ce type de prix"
+                                            className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ))}
                                   </div>
-                                ))}
+                                )}
                               </div>
 
                               <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-teal-200/70">
@@ -526,7 +556,7 @@ export const PharmacyPriceTypesView: React.FC<PharmacyPriceTypesViewProps> = ({
                                     }
                                     className="rounded text-teal-700 focus:ring-teal-600"
                                   />
-                                  Mettre à jour le prix par défaut sur les lots en stock
+                                  Répercuter le Prix Catalogue sur les lots en stock
                                 </label>
                                 <div className="flex items-center gap-2">
                                   <button

@@ -325,7 +325,6 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     useState<boolean>(false);
 
   const PRICE_TYPE_SUGGESTIONS = [
-    'Prix Public',
     'Assuré / Tiers Payant',
     'Mutualiste',
     'Tarif Urgences',
@@ -343,79 +342,91 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
         c.name.toLowerCase() === (batch.name || '').toLowerCase()
     );
 
-  const getCatalogPriceTiers = (
+  const getSecondaryPriceTiers = (
     cat?: MedicationCatalogItem | null,
     fallbackUnitPrice = 0
   ): MedicationPriceTier[] => {
     const raw = cat?.priceTiers;
-    if (Array.isArray(raw) && raw.length > 0) {
-      const valid = raw
-        .filter((t) => t && t.label.trim().length > 0 && Number(t.unitPrice) >= 0)
-        .map((t, idx) => ({
-          id: t.id || `PT-${idx + 1}`,
-          label: t.label.trim(),
-          unitPrice: Number(t.unitPrice) || 0,
-          isDefault: Boolean(t.isDefault),
-        }));
-      if (valid.length > 0) {
-        if (!valid.some((t) => t.isDefault)) {
-          valid[0].isDefault = true;
+    if (!Array.isArray(raw)) return [];
+    const defaultPrice = Math.max(
+      0,
+      Number(cat?.defaultUnitPrice ?? fallbackUnitPrice) || 0
+    );
+    return raw
+      .filter((t) => {
+        if (!t || !t.label || !t.label.trim()) return false;
+        const lower = t.label.trim().toLowerCase();
+        if (lower === 'prix catalogue') return false;
+        if (
+          lower === 'prix public' &&
+          (t.isDefault || Math.abs((Number(t.unitPrice) || 0) - defaultPrice) < 0.01)
+        ) {
+          return false;
         }
-        return valid;
-      }
-    }
+        if (
+          t.isDefault &&
+          Math.abs((Number(t.unitPrice) || 0) - defaultPrice) < 0.01
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((t, idx) => ({
+        id: t.id || `PT-${idx + 1}`,
+        label: t.label.trim(),
+        unitPrice: Math.max(0, Number(t.unitPrice) || 0),
+        isDefault: false,
+      }));
+  };
+
+  const getCatalogPriceTiers = (
+    cat?: MedicationCatalogItem | null,
+    fallbackUnitPrice = 0
+  ): MedicationPriceTier[] => {
+    const defaultPrice = Math.max(
+      0,
+      Number(cat?.defaultUnitPrice ?? fallbackUnitPrice) || 0
+    );
     return [
       {
-        id: 'default',
-        label: 'Prix Public',
-        unitPrice: Number(cat?.defaultUnitPrice ?? fallbackUnitPrice) || 0,
+        id: 'catalog-default',
+        label: 'Prix Catalogue',
+        unitPrice: defaultPrice,
         isDefault: true,
       },
+      ...getSecondaryPriceTiers(cat, fallbackUnitPrice),
     ];
   };
 
   const normalizePriceTiers = (
-    tiers: MedicationPriceTier[],
-    fallbackPrice: number
+    secondaryTiers: MedicationPriceTier[],
+    catalogDefaultPrice: number
   ): { tiers: MedicationPriceTier[]; defaultUnitPrice: number } => {
-    const cleaned = tiers
-      .filter((t) => t.label.trim().length > 0 && Number(t.unitPrice) >= 0)
+    const safeCatalogPrice = Math.max(0, Number(catalogDefaultPrice) || 0);
+    const cleanedSecondary: MedicationPriceTier[] = secondaryTiers
+      .filter(
+        (t) =>
+          t.label.trim().length > 0 &&
+          t.label.trim().toLowerCase() !== 'prix catalogue' &&
+          Number(t.unitPrice) >= 0
+      )
       .map((t, idx) => ({
         id: t.id || `PT-${Date.now()}-${idx + 1}`,
         label: t.label.trim(),
         unitPrice: Math.max(0, Number(t.unitPrice) || 0),
-        isDefault: Boolean(t.isDefault),
+        isDefault: false,
       }));
-    if (cleaned.length === 0) {
-      const safeFallback = Math.max(0, Number(fallbackPrice) || 0);
-      return {
-        tiers: [
-          {
-            id: `PT-${Date.now()}-1`,
-            label: 'Prix Public',
-            unitPrice: safeFallback,
-            isDefault: true,
-          },
-        ],
-        defaultUnitPrice: safeFallback,
-      };
-    }
-    let foundDefault = false;
-    const withSingleDefault = cleaned.map((t) => {
-      if (t.isDefault && !foundDefault) {
-        foundDefault = true;
-        return { ...t, isDefault: true };
-      }
-      return { ...t, isDefault: false };
-    });
-    if (!foundDefault) {
-      withSingleDefault[0].isDefault = true;
-    }
-    const defaultTier =
-      withSingleDefault.find((t) => t.isDefault) || withSingleDefault[0];
     return {
-      tiers: withSingleDefault,
-      defaultUnitPrice: defaultTier.unitPrice,
+      tiers: [
+        {
+          id: 'catalog-default',
+          label: 'Prix Catalogue',
+          unitPrice: safeCatalogPrice,
+          isDefault: true,
+        },
+        ...cleanedSecondary,
+      ],
+      defaultUnitPrice: safeCatalogPrice,
     };
   };
 
@@ -832,7 +843,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
         const appliedUnitPrice = chosenTier
           ? chosenTier.unitPrice
           : slice.batch.unitPrice;
-        const appliedPriceLabel = chosenTier?.label || 'Prix Public';
+        const appliedPriceLabel = chosenTier?.label || 'Prix Catalogue';
         const idx = updated.findIndex((i) => i.medicationId === slice.batch.id);
         if (idx > -1) {
           updated[idx] = {
@@ -1389,9 +1400,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     useState<MedicationCategory>('Antibiotique');
   const [newMedPrice, setNewMedPrice] = useState<number>(3500);
   const [newMedPriceTiers, setNewMedPriceTiers] = useState<MedicationPriceTier[]>(
-    () => [
-      { id: 'PT-NEW-1', label: 'Prix Public', unitPrice: 3500, isDefault: true },
-    ]
+    []
   );
   const [newMedMinThreshold, setNewMedMinThreshold] = useState<number>(20);
   const [newMedSuppliers, setNewMedSuppliers] = useState<
@@ -1702,14 +1711,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     setNewMedName('');
     setNewMedDci('');
     setNewMedPrice(3500);
-    setNewMedPriceTiers([
-      {
-        id: `PT-NEW-${Date.now()}`,
-        label: 'Prix Public',
-        unitPrice: 3500,
-        isDefault: true,
-      },
-    ]);
+    setNewMedPriceTiers([]);
   };
 
   const handleCreateBatchForExistingMed = (e: React.FormEvent) => {
@@ -1745,10 +1747,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     setEditMedDci(cat.dci);
     setEditMedForm(cat.formDosage);
     setEditMedCategory(cat.category);
-    const initialTiers = getCatalogPriceTiers(cat);
-    const defTier = initialTiers.find((t) => t.isDefault) || initialTiers[0];
-    setEditMedPriceTiers(initialTiers.map((t) => ({ ...t })));
-    setEditMedPrice(defTier?.unitPrice ?? cat.defaultUnitPrice);
+    setEditMedPriceTiers(getSecondaryPriceTiers(cat).map((t) => ({ ...t })));
+    setEditMedPrice(cat.defaultUnitPrice);
     setEditMedMinThreshold(cat.defaultMinThreshold);
     setEditMedSuppliers(
       (cat.suppliers || []).map((s) => ({ ...s }))
@@ -2053,7 +2053,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                 Types de prix de vente
               </h1>
               <p className="text-sm text-slate-600 mt-1">
-                Consultez et configurez un ou plusieurs tarifs par médicament (Prix Public, Assuré, Mutualiste, Urgences, Social).
+                Seul le Prix Catalogue est défini par défaut ; les autres types de prix (Assuré, Mutualiste, Urgences, Social) sont optionnels et non par défaut.
               </p>
             </>
           )}
@@ -5211,6 +5211,23 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Prix Catalogue (Par défaut) (FCFA) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={50}
+                    required
+                    value={newMedPrice}
+                    onChange={(e) => setNewMedPrice(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs font-mono font-semibold border border-teal-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Seul prix appliqué par défaut en stock et à la facturation.
+                  </p>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Seuil d’alerte stock bas (par dépôt)
                   </label>
                   <input
@@ -5222,22 +5239,17 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                     className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
-                <div className="flex items-end pb-1">
-                  <p className="text-[11px] text-slate-500">
-                    Le prix marqué <strong>Par défaut</strong> est appliqué automatiquement en stock et pré-sélectionné à la facturation.
-                  </p>
-                </div>
               </div>
 
-              {/* Types de prix de vente multiples (Création) */}
+              {/* Autres types de prix de vente (Création — jamais par défaut) */}
               <div className="p-4 bg-teal-50/40 border border-teal-200 rounded-lg space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-semibold text-slate-900 block">
-                      Types de prix de vente ({newMedPriceTiers.length})
+                      Autres types de prix ({newMedPriceTiers.length})
                     </span>
                     <span className="text-[11px] text-slate-500">
-                      Définissez un ou plusieurs tarifs (ex : Prix Public, Assuré, Urgences, Social).
+                      Optionnels et jamais par défaut (ex : Assuré, Mutualiste, Urgences, Social).
                     </span>
                   </div>
                   <button
@@ -5255,7 +5267,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                             id: `PT-NEW-${Date.now()}-${prev.length + 1}`,
                             label: nextLabel,
                             unitPrice: newMedPrice || 1000,
-                            isDefault: prev.length === 0,
+                            isDefault: false,
                           },
                         ];
                       })
@@ -5272,90 +5284,74 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                   ))}
                 </datalist>
 
-                <div className="space-y-2">
-                  <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[11px] font-semibold text-slate-500 px-1">
-                    <div className="sm:col-span-5">Libellé du type de prix</div>
-                    <div className="sm:col-span-4">Prix de vente (FCFA)</div>
-                    <div className="sm:col-span-3 text-right">Par défaut</div>
-                  </div>
-                  {newMedPriceTiers.map((tier, idx) => (
-                    <div
-                      key={tier.id}
-                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
-                    >
-                      <div className="sm:col-span-5">
-                        <input
-                          type="text"
-                          list="gcsante-price-type-suggestions"
-                          value={tier.label}
-                          onChange={(e) => {
-                            const copy = [...newMedPriceTiers];
-                            copy[idx] = { ...copy[idx], label: e.target.value };
-                            setNewMedPriceTiers(copy);
-                          }}
-                          placeholder="Ex: Prix Public, Assuré..."
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                        />
-                      </div>
-                      <div className="sm:col-span-4">
-                        <input
-                          type="number"
-                          min={0}
-                          step={50}
-                          value={tier.unitPrice}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            const copy = [...newMedPriceTiers];
-                            copy[idx] = { ...copy[idx], unitPrice: val };
-                            setNewMedPriceTiers(copy);
-                            if (tier.isDefault) {
-                              setNewMedPrice(val);
-                            }
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-md"
-                        />
-                      </div>
-                      <div className="sm:col-span-3 flex items-center justify-end gap-2">
-                        <label className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="new-med-default-price"
-                            checked={Boolean(tier.isDefault)}
-                            onChange={() => {
-                              setNewMedPriceTiers((prev) =>
-                                prev.map((item, i) => ({
-                                  ...item,
-                                  isDefault: i === idx,
-                                }))
-                              );
-                              setNewMedPrice(tier.unitPrice);
-                            }}
-                            className="text-teal-700 focus:ring-teal-600"
-                          />
-                          <span>Défaut</span>
-                        </label>
-                        <button
-                          type="button"
-                          disabled={newMedPriceTiers.length <= 1}
-                          onClick={() =>
-                            setNewMedPriceTiers((prev) => {
-                              const next = prev.filter((_, i) => i !== idx);
-                              if (next.length > 0 && !next.some((t) => t.isDefault)) {
-                                next[0] = { ...next[0], isDefault: true };
-                                setNewMedPrice(next[0].unitPrice);
-                              }
-                              return next;
-                            })
-                          }
-                          title="Retirer ce type de prix"
-                          className="p-1 text-slate-400 hover:text-red-600 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                {newMedPriceTiers.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 italic">
+                    Aucun autre type de prix ajouté. Seul le Prix Catalogue ({formatCFA(newMedPrice)}) s’appliquera par défaut.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[11px] font-semibold text-slate-500 px-1">
+                      <div className="sm:col-span-5">Libellé du type de prix</div>
+                      <div className="sm:col-span-4">Prix de vente (FCFA)</div>
+                      <div className="sm:col-span-3 text-right">Statut</div>
                     </div>
-                  ))}
-                </div>
+                    {newMedPriceTiers.map((tier, idx) => (
+                      <div
+                        key={tier.id}
+                        className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                      >
+                        <div className="sm:col-span-5">
+                          <input
+                            type="text"
+                            list="gcsante-price-type-suggestions"
+                            value={tier.label}
+                            onChange={(e) => {
+                              const copy = [...newMedPriceTiers];
+                              copy[idx] = { ...copy[idx], label: e.target.value };
+                              setNewMedPriceTiers(copy);
+                            }}
+                            placeholder="Ex: Assuré, Urgences, Social..."
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <input
+                            type="number"
+                            min={0}
+                            step={50}
+                            value={tier.unitPrice}
+                            onChange={(e) => {
+                              const copy = [...newMedPriceTiers];
+                              copy[idx] = {
+                                ...copy[idx],
+                                unitPrice: Number(e.target.value),
+                              };
+                              setNewMedPriceTiers(copy);
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="sm:col-span-3 flex items-center justify-end gap-2">
+                          <span className="text-[11px] text-slate-500">
+                            Non par défaut
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewMedPriceTiers((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            title="Retirer ce type de prix"
+                            className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Fournisseurs & Prix d'achat multiples */}
@@ -5914,6 +5910,23 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Prix Catalogue (Par défaut) (FCFA) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={50}
+                    required
+                    value={editMedPrice}
+                    onChange={(e) => setEditMedPrice(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs font-mono font-semibold border border-teal-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Seul prix appliqué par défaut en stock et à la facturation.
+                  </p>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Seuil d’alerte stock bas (par dépôt)
                   </label>
                   <input
@@ -5926,25 +5939,17 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                     className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
-                <div className="flex items-end pb-1">
-                  <p className="text-[11px] text-slate-500">
-                    Tarif par défaut actuel :{' '}
-                    <strong className="font-mono text-slate-900">
-                      {formatCFA(editMedPrice)}
-                    </strong>
-                  </p>
-                </div>
               </div>
 
-              {/* Types de prix de vente multiples (Modal Modifier) */}
+              {/* Autres types de prix (Modal Modifier — jamais par défaut) */}
               <div className="p-4 bg-teal-50/40 border border-teal-200 rounded-lg space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-semibold text-slate-900 block">
-                      Types de prix de vente ({editMedPriceTiers.length})
+                      Autres types de prix ({editMedPriceTiers.length})
                     </span>
                     <span className="text-[11px] text-slate-500">
-                      Ajoutez, modifiez ou supprimez les différents tarifs applicables à la vente.
+                      Optionnels et jamais par défaut. Le Prix Catalogue ci-dessus reste toujours le prix par défaut.
                     </span>
                   </div>
                   <button
@@ -5962,7 +5967,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                             id: `PT-EDIT-${Date.now()}-${prev.length + 1}`,
                             label: nextLabel,
                             unitPrice: editMedPrice || 1000,
-                            isDefault: prev.length === 0,
+                            isDefault: false,
                           },
                         ];
                       })
@@ -5979,90 +5984,74 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                   ))}
                 </datalist>
 
-                <div className="space-y-2">
-                  <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[11px] font-semibold text-slate-500 px-1">
-                    <div className="sm:col-span-5">Libellé du type de prix</div>
-                    <div className="sm:col-span-4">Prix de vente (FCFA)</div>
-                    <div className="sm:col-span-3 text-right">Par défaut</div>
-                  </div>
-                  {editMedPriceTiers.map((tier, idx) => (
-                    <div
-                      key={tier.id}
-                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
-                    >
-                      <div className="sm:col-span-5">
-                        <input
-                          type="text"
-                          list="gcsante-edit-price-type-suggestions"
-                          value={tier.label}
-                          onChange={(e) => {
-                            const copy = [...editMedPriceTiers];
-                            copy[idx] = { ...copy[idx], label: e.target.value };
-                            setEditMedPriceTiers(copy);
-                          }}
-                          placeholder="Ex: Prix Public, Assuré..."
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                        />
-                      </div>
-                      <div className="sm:col-span-4">
-                        <input
-                          type="number"
-                          min={0}
-                          step={50}
-                          value={tier.unitPrice}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            const copy = [...editMedPriceTiers];
-                            copy[idx] = { ...copy[idx], unitPrice: val };
-                            setEditMedPriceTiers(copy);
-                            if (tier.isDefault) {
-                              setEditMedPrice(val);
-                            }
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-md"
-                        />
-                      </div>
-                      <div className="sm:col-span-3 flex items-center justify-end gap-2">
-                        <label className="inline-flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="edit-med-default-price"
-                            checked={Boolean(tier.isDefault)}
-                            onChange={() => {
-                              setEditMedPriceTiers((prev) =>
-                                prev.map((item, i) => ({
-                                  ...item,
-                                  isDefault: i === idx,
-                                }))
-                              );
-                              setEditMedPrice(tier.unitPrice);
-                            }}
-                            className="text-teal-700 focus:ring-teal-600"
-                          />
-                          <span>Défaut</span>
-                        </label>
-                        <button
-                          type="button"
-                          disabled={editMedPriceTiers.length <= 1}
-                          onClick={() =>
-                            setEditMedPriceTiers((prev) => {
-                              const next = prev.filter((_, i) => i !== idx);
-                              if (next.length > 0 && !next.some((t) => t.isDefault)) {
-                                next[0] = { ...next[0], isDefault: true };
-                                setEditMedPrice(next[0].unitPrice);
-                              }
-                              return next;
-                            })
-                          }
-                          title="Retirer ce type de prix"
-                          className="p-1 text-slate-400 hover:text-red-600 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                {editMedPriceTiers.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 italic">
+                    Aucun autre type de prix configuré. Seul le Prix Catalogue ({formatCFA(editMedPrice)}) s’applique par défaut.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[11px] font-semibold text-slate-500 px-1">
+                      <div className="sm:col-span-5">Libellé du type de prix</div>
+                      <div className="sm:col-span-4">Prix de vente (FCFA)</div>
+                      <div className="sm:col-span-3 text-right">Statut</div>
                     </div>
-                  ))}
-                </div>
+                    {editMedPriceTiers.map((tier, idx) => (
+                      <div
+                        key={tier.id}
+                        className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                      >
+                        <div className="sm:col-span-5">
+                          <input
+                            type="text"
+                            list="gcsante-edit-price-type-suggestions"
+                            value={tier.label}
+                            onChange={(e) => {
+                              const copy = [...editMedPriceTiers];
+                              copy[idx] = { ...copy[idx], label: e.target.value };
+                              setEditMedPriceTiers(copy);
+                            }}
+                            placeholder="Ex: Assuré, Urgences, Social..."
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <input
+                            type="number"
+                            min={0}
+                            step={50}
+                            value={tier.unitPrice}
+                            onChange={(e) => {
+                              const copy = [...editMedPriceTiers];
+                              copy[idx] = {
+                                ...copy[idx],
+                                unitPrice: Number(e.target.value),
+                              };
+                              setEditMedPriceTiers(copy);
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="sm:col-span-3 flex items-center justify-end gap-2">
+                          <span className="text-[11px] text-slate-500">
+                            Non par défaut
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditMedPriceTiers((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            title="Retirer ce type de prix"
+                            className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
@@ -6073,7 +6062,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                   className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                 />
                 <span>
-                  Répercuter automatiquement le tarif par défaut et le seuil d’alerte sur tous les lots en stock de ce médicament
+                  Répercuter automatiquement le Prix Catalogue (par défaut) et le seuil d’alerte sur tous les lots en stock de ce médicament
                 </span>
               </label>
 
