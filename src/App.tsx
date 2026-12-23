@@ -28,6 +28,7 @@ import {
   DispensationRecord,
   DocumentHeaderConfig,
   GoodsReceipt,
+  HospitalService,
   InsuranceBordereau,
   InsuranceBordereauPayment,
   InsuranceBordereauStatus,
@@ -60,6 +61,7 @@ import {
   INITIAL_DISPENSATIONS,
   INITIAL_DOCUMENT_HEADER_CONFIG,
   INITIAL_GOODS_RECEIPTS,
+  INITIAL_HOSPITAL_SERVICES,
   INITIAL_INSURANCE_PROVIDERS,
   INITIAL_INVOICES,
   INITIAL_MEDICATION_CATALOG,
@@ -941,6 +943,30 @@ export default function App() {
       return { ...DEFAULT_PATIENT_COUNTER_CONFIG };
     });
 
+  const [hospitalServices, setHospitalServices] = useState<HospitalService[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved).hospitalServices;
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+      return INITIAL_HOSPITAL_SERVICES;
+    }
+  );
+
+  const clientIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `client-${Math.random().toString(36).slice(2)}-${Date.now()}`
+  );
+  const [isRealtimeConnected, setIsRealtimeConnected] =
+    useState<boolean>(false);
+  const [remoteSyncReady, setRemoteSyncReady] = useState<boolean>(false);
+
   const remoteSyncEnabledRef = useRef<boolean>(false);
   const isHydratingRemoteRef = useRef<boolean>(false);
   const isPullingRemoteRef = useRef<boolean>(false);
@@ -987,6 +1013,7 @@ export default function App() {
     monthlyStats,
     documentHeaderConfig,
     patientCounterConfig,
+    hospitalServices,
   });
 
   const latestStateMapRef = useRef<Record<string, unknown>>(
@@ -1141,6 +1168,7 @@ export default function App() {
         recordApplied('patientCounterConfig', serialized);
       }
     }
+    applyArray<HospitalService>('hospitalServices', setHospitalServices);
 
     return appliedKeys;
   };
@@ -1194,6 +1222,7 @@ export default function App() {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          'X-GCsante-Client-Id': clientIdRef.current,
         },
         body: payload,
         ...(allowKeepalive ? { keepalive: true } : {}),
@@ -1372,6 +1401,8 @@ export default function App() {
   useEffect(() => {
     if (!authSession) {
       remoteSyncEnabledRef.current = false;
+      setRemoteSyncReady(false);
+      setIsRealtimeConnected(false);
       isHydratingRemoteRef.current = false;
       pendingSyncRef.current = false;
       lastSyncedSnapshotRef.current = {};
@@ -1528,6 +1559,7 @@ export default function App() {
         }
 
         remoteSyncEnabledRef.current = true;
+        setRemoteSyncReady(true);
         setShowSyncDetails(false);
         const hasOfflineQueue = readOfflineDirtyKeys().length > 0;
         setTimeout(() => {
@@ -1588,6 +1620,7 @@ export default function App() {
       monthlyStats,
       documentHeaderConfig,
       patientCounterConfig,
+      hospitalServices,
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateMap));
@@ -1642,9 +1675,169 @@ export default function App() {
     }
     syncTimerRef.current = setTimeout(() => {
       void flushRemoteSync();
-    }, 600);
+    }, 250);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession, isOfflineSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig]);
+  }, [authSession, isOfflineSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig, hospitalServices]);
+
+  // Real-time Server-Sent Events (SSE) stream + same-browser multi-tab storage sync
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return;
+      if (isHydratingRemoteRef.current || isSavingRemoteRef.current) return;
+      try {
+        const incoming = JSON.parse(e.newValue) as Record<string, unknown>;
+        if (!incoming || typeof incoming !== 'object') return;
+        const { keys: dirtyKeys } = computePendingChanges(
+          latestStateMapRef.current
+        );
+        const skipKeys = new Set(dirtyKeys);
+        isHydratingRemoteRef.current = true;
+        applyRemoteCollections(incoming, { onlyChanged: true, skipKeys });
+        setTimeout(() => {
+          isHydratingRemoteRef.current = false;
+        }, 0);
+      } catch {
+        // ignore malformed storage updates
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    const token = authSession?.token;
+    if (!token || isOfflineSession || !remoteSyncReady || !navigator.onLine) {
+      setIsRealtimeConnected(false);
+      return () => {
+        window.removeEventListener('storage', handleStorage);
+      };
+    }
+
+    let closed = false;
+    let reconnectAttempt = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
+
+    const scheduleReconnect = () => {
+      if (closed || !navigator.onLine) return;
+      const delayMs = Math.min(15000, 1000 * 2 ** reconnectAttempt);
+      reconnectAttempt = Math.min(reconnectAttempt + 1, 5);
+      reconnectTimer = setTimeout(() => {
+        void connectStream();
+      }, delayMs);
+    };
+
+    const connectStream = async () => {
+      if (closed || !navigator.onLine) return;
+      controller = new AbortController();
+      try {
+        const res = await fetch('/api/data/stream', {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            Accept: 'text/event-stream',
+            Authorization: `Bearer ${token}`,
+            'X-GCsante-Client-Id': clientIdRef.current,
+          },
+          signal: controller.signal,
+        });
+        if (closed) return;
+        if (res.status === 401) {
+          setIsRealtimeConnected(false);
+          setAuthSession(null);
+          return;
+        }
+        if (res.status === 204 || !res.ok || !res.body) {
+          setIsRealtimeConnected(false);
+          scheduleReconnect();
+          return;
+        }
+
+        const wasReconnect = reconnectAttempt > 0;
+        reconnectAttempt = 0;
+        setIsRealtimeConnected(true);
+        if (wasReconnect) {
+          void pullRemoteUpdatesSilent({ force: true });
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!closed) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            for (const line of lines) {
+              if (!line.startsWith('data:')) continue;
+              const rawJson = line.slice(5).trim();
+              if (!rawJson) continue;
+              try {
+                const evt = JSON.parse(rawJson) as {
+                  type?: string;
+                  collections?: Record<string, unknown>;
+                  sourceClientId?: string | null;
+                };
+                if (evt.type !== 'collections_updated' || !evt.collections) {
+                  continue;
+                }
+                if (
+                  evt.sourceClientId &&
+                  evt.sourceClientId === clientIdRef.current
+                ) {
+                  continue;
+                }
+                const { keys: dirtyKeys } = computePendingChanges(
+                  latestStateMapRef.current
+                );
+                const skipKeys = new Set(dirtyKeys);
+                isHydratingRemoteRef.current = true;
+                const updatedKeys = applyRemoteCollections(evt.collections, {
+                  onlyChanged: true,
+                  skipKeys,
+                });
+                setTimeout(() => {
+                  isHydratingRemoteRef.current = false;
+                }, 0);
+                if (updatedKeys.length > 0) {
+                  setSyncState((prev) =>
+                    prev.status === 'synced' || prev.status === 'error'
+                      ? {
+                          status: 'synced',
+                          lastSyncedAt: formatSyncTime(),
+                          pendingKeysCount: dirtyKeys.length,
+                        }
+                      : prev
+                  );
+                }
+              } catch {
+                // ignore malformed SSE chunk
+              }
+            }
+          }
+        }
+      } catch {
+        // stream interrupted or aborted
+      } finally {
+        if (!closed) {
+          setIsRealtimeConnected(false);
+          scheduleReconnect();
+        }
+      }
+    };
+
+    void connectStream();
+
+    return () => {
+      closed = true;
+      setIsRealtimeConnected(false);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      controller?.abort();
+      window.removeEventListener('storage', handleStorage);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authSession?.token, isOfflineSession, remoteSyncReady, isOnline]);
 
   // Track live connectivity, silent background polling, focus refresh, online auto-retry, and safe unload flush
   useEffect(() => {
@@ -1996,6 +2189,39 @@ export default function App() {
 
   const handleUpdatePatient = (updated: Patient) => {
     setPatients((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  };
+
+  // Hospital Service Handlers
+  const handleAddHospitalService = (service: HospitalService) => {
+    setHospitalServices((prev) => [...prev, service]);
+  };
+
+  const handleUpdateHospitalService = (
+    updated: HospitalService,
+    previousName?: string
+  ) => {
+    setHospitalServices((prev) =>
+      prev.map((s) => (s.id === updated.id ? updated : s))
+    );
+    if (previousName && previousName !== updated.name) {
+      setAdmissions((prev) =>
+        prev.map((adm) => ({
+          ...adm,
+          department:
+            adm.department === previousName ? updated.name : adm.department,
+          serviceStays: adm.serviceStays?.map((st) =>
+            st.department === previousName
+              ? { ...st, department: updated.name }
+              : st
+          ),
+        }))
+      );
+      setPractitioners((prev) =>
+        prev.map((p) =>
+          p.department === previousName ? { ...p, department: updated.name } : p
+        )
+      );
+    }
   };
 
   // Insurance Provider Handlers
@@ -3028,6 +3254,7 @@ export default function App() {
     setMonthlyStats(INITIAL_MONTHLY_STATS);
     setDocumentHeaderConfig(INITIAL_DOCUMENT_HEADER_CONFIG);
     setPatientCounterConfig({ ...DEFAULT_PATIENT_COUNTER_CONFIG });
+    setHospitalServices(INITIAL_HOSPITAL_SERVICES);
     clearOfflineDirtyKeys();
     setOfflinePendingCount(0);
   };
@@ -3606,6 +3833,7 @@ export default function App() {
 
             <SyncStatusBadge
               syncState={syncState}
+              isRealtimeConnected={isRealtimeConnected}
               onClick={handleSyncBadgeClick}
             />
 
@@ -3671,6 +3899,9 @@ export default function App() {
                 invoices={invoices}
                 pharmacyInvoices={pharmacyInvoices}
                 documentHeaderConfig={documentHeaderConfig}
+                hospitalServices={hospitalServices}
+                onAddHospitalService={handleAddHospitalService}
+                onUpdateHospitalService={handleUpdateHospitalService}
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onAddAdmission={handleAddAdmission}
@@ -3778,6 +4009,9 @@ export default function App() {
           {activeTab === 'doctors' && allowedNavIds.includes('doctors') && (
             <DoctorsManagementModule
               practitioners={practitioners}
+              hospitalServices={hospitalServices}
+              onAddHospitalService={handleAddHospitalService}
+              onUpdateHospitalService={handleUpdateHospitalService}
               onAddPractitioner={handleAddPractitioner}
               onUpdatePractitioner={handleUpdatePractitioner}
             />

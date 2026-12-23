@@ -28,11 +28,13 @@ export interface DataSyncState {
 
 interface SyncStatusBadgeProps {
   syncState: DataSyncState;
+  isRealtimeConnected?: boolean;
   onClick: () => void;
 }
 
 export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
   syncState,
+  isRealtimeConnected = false,
   onClick,
 }) => {
   if (syncState.status === 'idle') return null;
@@ -87,14 +89,22 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
         onClick={onClick}
         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         title={
-          syncState.lastSyncedAt
+          isRealtimeConnected
+            ? syncState.lastSyncedAt
+              ? `Synchronisation temps réel active (dernière mise à jour : ${syncState.lastSyncedAt})`
+              : 'Synchronisation temps réel active'
+            : syncState.lastSyncedAt
             ? `Base synchronisée à ${syncState.lastSyncedAt}`
             : 'Base de données synchronisée'
         }
       >
-        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+        {isRealtimeConnected ? (
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+        ) : (
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+        )}
         <span className="hidden xl:inline">
-          Synchronisé
+          {isRealtimeConnected ? 'Temps réel' : 'Synchronisé'}
           {syncState.lastSyncedAt ? ` (${syncState.lastSyncedAt})` : ''}
         </span>
       </button>

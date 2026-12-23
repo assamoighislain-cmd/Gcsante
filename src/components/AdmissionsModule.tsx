@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BedDouble,
+  Building2,
   Calendar,
   CheckCircle2,
   Clock,
@@ -23,13 +24,15 @@ import {
   AdmissionDepartment,
   AdmissionServiceStay,
   DocumentHeaderConfig,
+  HospitalService,
   Invoice,
   Patient,
   PharmacyInvoice,
   Practitioner,
 } from '../types/gcsante';
-import { formatCFA } from '../data/initialData';
+import { formatCFA, INITIAL_HOSPITAL_SERVICES } from '../data/initialData';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
+import { HospitalServicesModal } from './HospitalServicesModal';
 
 interface AdmissionsModuleProps {
   admissions: Admission[];
@@ -38,6 +41,12 @@ interface AdmissionsModuleProps {
   invoices: Invoice[];
   pharmacyInvoices: PharmacyInvoice[];
   documentHeaderConfig: DocumentHeaderConfig;
+  hospitalServices?: HospitalService[];
+  onAddHospitalService?: (service: HospitalService) => void;
+  onUpdateHospitalService?: (
+    service: HospitalService,
+    previousName?: string
+  ) => void;
   preselectedPatientId?: string | null;
   onClearPreselectedPatient?: () => void;
   onAddAdmission: (admission: Admission) => void;
@@ -117,16 +126,8 @@ function getPatientFinancialClearance(
   };
 }
 
-const ADMISSION_DEPARTMENTS: AdmissionDepartment[] = [
-  'Médecine Générale',
-  'Pédiatrie',
-  'Gynécologie-Obstétrique',
-  'Cardiologie',
-  'Chirurgie',
-  'Urgences',
-  'Réanimation',
-  'Laboratoire & Imagerie',
-];
+const FALLBACK_DEPARTMENTS: AdmissionDepartment[] =
+  INITIAL_HOSPITAL_SERVICES.map((s) => s.name);
 
 function getTodayDateString(): string {
   const now = new Date();
@@ -329,6 +330,9 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   invoices,
   pharmacyInvoices,
   documentHeaderConfig,
+  hospitalServices = INITIAL_HOSPITAL_SERVICES,
+  onAddHospitalService,
+  onUpdateHospitalService,
   preselectedPatientId,
   onClearPreselectedPatient,
   onAddAdmission,
@@ -336,6 +340,20 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   onUpdateAdmissionStatus,
   onOpenCashier,
 }) => {
+  const [showServicesModal, setShowServicesModal] = useState(false);
+
+  const availableDepartments = useMemo(() => {
+    const names = hospitalServices
+      .filter((s) => s.active !== false)
+      .map((s) => s.name.trim())
+      .filter(Boolean);
+    const list = names.length > 0 ? names : FALLBACK_DEPARTMENTS;
+    const set = new Set<string>(list);
+    for (const adm of admissions) {
+      if (adm.department?.trim()) set.add(adm.department.trim());
+    }
+    return Array.from(set);
+  }, [hospitalServices, admissions]);
   const activePractitioners = practitioners.filter((p) => p.active !== false);
   const defaultDoctorName =
     activePractitioners[0]?.name || practitioners[0]?.name || '';
@@ -846,7 +864,17 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onAddHospitalService && onUpdateHospitalService && (
+            <button
+              type="button"
+              onClick={() => setShowServicesModal(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Building2 className="w-4 h-4 text-teal-700" />
+              Gérer les services ({hospitalServices.length})
+            </button>
+          )}
           {selectedAdmission && (
             <button
               onClick={handlePrintAdmissionSheet}
@@ -1809,7 +1837,12 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                               }
                               className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
                             >
-                              {ADMISSION_DEPARTMENTS.map((d) => (
+                              {Array.from(
+                                new Set([
+                                  ...availableDepartments,
+                                  ...(row.department ? [row.department] : []),
+                                ])
+                              ).map((d) => (
                                 <option key={d} value={d}>
                                   {d}
                                 </option>
@@ -2032,7 +2065,12 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                     }
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   >
-                    {ADMISSION_DEPARTMENTS.map((d) => (
+                    {Array.from(
+                      new Set([
+                        ...availableDepartments,
+                        ...(stayDepartment ? [stayDepartment] : []),
+                      ])
+                    ).map((d) => (
                       <option key={d} value={d}>
                         {d}
                       </option>
@@ -2489,6 +2527,17 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
             </div>
           </div>
         )}
+
+      {onAddHospitalService && onUpdateHospitalService && (
+        <HospitalServicesModal
+          open={showServicesModal}
+          onClose={() => setShowServicesModal(false)}
+          services={hospitalServices}
+          practitioners={practitioners}
+          onAddService={onAddHospitalService}
+          onUpdateService={onUpdateHospitalService}
+        />
+      )}
     </div>
   );
 };

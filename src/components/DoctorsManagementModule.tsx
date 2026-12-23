@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Building2,
   CheckCircle2,
   Edit3,
   Mail,
@@ -11,10 +12,18 @@ import {
   UserX,
   X,
 } from 'lucide-react';
-import { Practitioner } from '../types/gcsante';
+import { HospitalService, Practitioner } from '../types/gcsante';
+import { INITIAL_HOSPITAL_SERVICES } from '../data/initialData';
+import { HospitalServicesModal } from './HospitalServicesModal';
 
 interface DoctorsManagementModuleProps {
   practitioners: Practitioner[];
+  hospitalServices?: HospitalService[];
+  onAddHospitalService?: (service: HospitalService) => void;
+  onUpdateHospitalService?: (
+    service: HospitalService,
+    previousName?: string
+  ) => void;
   onAddPractitioner: (practitioner: Practitioner) => void;
   onUpdatePractitioner: (
     practitioner: Practitioner,
@@ -51,6 +60,9 @@ function generateNextPractitionerId(existing: Practitioner[]): string {
 
 export const DoctorsManagementModule: React.FC<DoctorsManagementModuleProps> = ({
   practitioners,
+  hospitalServices = INITIAL_HOSPITAL_SERVICES,
+  onAddHospitalService,
+  onUpdateHospitalService,
   onAddPractitioner,
   onUpdatePractitioner,
 }) => {
@@ -59,6 +71,7 @@ export const DoctorsManagementModule: React.FC<DoctorsManagementModuleProps> = (
     'ALL'
   );
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
+  const [showServicesModal, setShowServicesModal] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
   const [editingPractitioner, setEditingPractitioner] =
@@ -87,12 +100,18 @@ export const DoctorsManagementModule: React.FC<DoctorsManagementModuleProps> = (
   const inactiveCount = practitioners.length - activeCount;
 
   const departments = useMemo(() => {
-    const set = new Set<string>(DEFAULT_DEPARTMENTS);
+    const set = new Set<string>(
+      hospitalServices
+        .filter((s) => s.active !== false)
+        .map((s) => s.name.trim())
+        .filter(Boolean)
+    );
+    for (const d of DEFAULT_DEPARTMENTS) set.add(d);
     for (const p of practitioners) {
       if (p.department?.trim()) set.add(p.department.trim());
     }
     return Array.from(set);
-  }, [practitioners]);
+  }, [hospitalServices, practitioners]);
 
   const usedDepartments = useMemo(() => {
     const set = new Set<string>();
@@ -258,14 +277,26 @@ export const DoctorsManagementModule: React.FC<DoctorsManagementModuleProps> = (
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Ajouter un docteur
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onAddHospitalService && onUpdateHospitalService && (
+            <button
+              type="button"
+              onClick={() => setShowServicesModal(true)}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Building2 className="w-4 h-4 text-teal-700" />
+              Gérer les services ({hospitalServices.length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Ajouter un docteur
+          </button>
+        </div>
       </div>
 
       {/* Feedback Banner */}
@@ -763,6 +794,17 @@ export const DoctorsManagementModule: React.FC<DoctorsManagementModuleProps> = (
             </form>
           </div>
         </div>
+      )}
+
+      {onAddHospitalService && onUpdateHospitalService && (
+        <HospitalServicesModal
+          open={showServicesModal}
+          onClose={() => setShowServicesModal(false)}
+          services={hospitalServices}
+          practitioners={practitioners}
+          onAddService={onAddHospitalService}
+          onUpdateService={onUpdateHospitalService}
+        />
       )}
     </div>
   );

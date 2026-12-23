@@ -181,15 +181,17 @@ export interface Patient {
   }[];
 }
 
-export type AdmissionDepartment =
-  | 'Médecine Générale'
-  | 'Pédiatrie'
-  | 'Gynécologie-Obstétrique'
-  | 'Cardiologie'
-  | 'Chirurgie'
-  | 'Urgences'
-  | 'Réanimation'
-  | 'Laboratoire & Imagerie';
+export type AdmissionDepartment = string;
+
+export interface HospitalService {
+  id: string;
+  name: string;
+  code: string;
+  description?: string;
+  headDoctor?: string;
+  bedCapacity?: number;
+  active: boolean;
+}
 
 export interface AdmissionServiceStay {
   id: string;

@@ -223,6 +223,7 @@ const ALLOWED_STATE_COLLECTIONS = new Set<string>([
   'monthlyStats',
   'documentHeaderConfig',
   'patientCounterConfig',
+  'hospitalServices',
 ]);
 
 function hashSessionToken(token: string): string {
@@ -1205,8 +1206,129 @@ export async function createApiApp(): Promise<Express> {
   });
 
   // ==========================================================================
-  // SUPABASE OPERATIONAL DATA SYNC ROUTES (/api/data)
+  // SUPABASE OPERATIONAL DATA SYNC & REAL-TIME STREAM (/api/data, /api/data/stream)
   // ==========================================================================
+  const sseClients = new Set<{ res: Response; clientId: string }>();
+
+  const broadcastCollectionsUpdate = (payload: {
+    keys: string[];
+    collections: Record<string, unknown>;
+    updatedAt: string;
+    updatedBy: string;
+    sourceClientId?: string;
+  }) => {
+    if (sseClients.size === 0 || payload.keys.length === 0) return;
+    const message = `data: ${JSON.stringify({
+      type: 'collections_updated',
+      keys: payload.keys,
+      collections: payload.collections,
+      updatedAt: payload.updatedAt,
+      updatedBy: payload.updatedBy,
+      sourceClientId: payload.sourceClientId || null,
+    })}\n\n`;
+    for (const client of Array.from(sseClients)) {
+      if (
+        payload.sourceClientId &&
+        client.clientId &&
+        client.clientId === payload.sourceClientId
+      ) {
+        continue;
+      }
+      try {
+        client.res.write(message);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
+
+  if (supabase && typeof supabase.channel === 'function') {
+    try {
+      supabase
+        .channel('gcsante-state-changes')
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'gcsante_state_collections',
+          },
+          (change: {
+            new?: {
+              collection_key?: unknown;
+              payload?: unknown;
+              updated_at?: unknown;
+              updated_by?: unknown;
+            };
+          }) => {
+            const row = change?.new;
+            const key =
+              typeof row?.collection_key === 'string' ? row.collection_key : '';
+            if (!key || !ALLOWED_STATE_COLLECTIONS.has(key)) return;
+            broadcastCollectionsUpdate({
+              keys: [key],
+              collections: { [key]: row?.payload },
+              updatedAt:
+                typeof row?.updated_at === 'string'
+                  ? row.updated_at
+                  : new Date().toISOString(),
+              updatedBy:
+                typeof row?.updated_by === 'string'
+                  ? row.updated_by
+                  : 'remote',
+            });
+          }
+        )
+        .subscribe();
+    } catch (err) {
+      console.warn('Supabase Realtime subscription skipped:', err);
+    }
+  }
+
+  app.get(
+    '/api/data/stream',
+    requireAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      if (!supabase) {
+        res.status(204).end();
+        return;
+      }
+      const clientId = String(req.headers['x-gcsante-client-id'] || '').slice(
+        0,
+        64
+      );
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') {
+        res.flushHeaders();
+      }
+      const clientEntry = { res, clientId };
+      sseClients.add(clientEntry);
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'connected',
+          connectedAt: new Date().toISOString(),
+        })}\n\n`
+      );
+
+      const heartbeat = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch {
+          clearInterval(heartbeat);
+          sseClients.delete(clientEntry);
+        }
+      }, 20000);
+
+      req.on('close', () => {
+        clearInterval(heartbeat);
+        sseClients.delete(clientEntry);
+      });
+    }
+  );
+
   app.get('/api/data', requireAuth, async (_req: Request, res: Response) => {
     if (!supabase) {
       res.json({ configured: false, collections: {} });
@@ -1301,9 +1423,24 @@ export async function createApiApp(): Promise<Express> {
           });
           return;
         }
+        const savedCollections: Record<string, unknown> = {};
+        for (const r of rows) {
+          savedCollections[r.collection_key] = r.payload;
+        }
+        const sourceClientId = String(
+          req.headers['x-gcsante-client-id'] || ''
+        ).slice(0, 64);
+        broadcastCollectionsUpdate({
+          keys: rows.map((r) => r.collection_key),
+          collections: savedCollections,
+          updatedAt: nowIso,
+          updatedBy,
+          sourceClientId: sourceClientId || undefined,
+        });
         res.json({
           configured: true,
           savedKeys: rows.map((r) => r.collection_key),
+          updatedAt: nowIso,
         });
       } catch (err) {
         console.error('Unexpected state save error:', err);
