@@ -113,9 +113,12 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     [insuranceProviders]
   );
 
+  const isNoInsuranceProvider = (ins: { name: string; code?: string }) =>
+    /sans\s+assurance/i.test(ins.name) ||
+    (ins.code || '').trim().toUpperCase() === 'CASH';
+
   const defaultProvider =
-    activeProviders[0] ||
-    insuranceProviders[0] || {
+    insuranceProviders.find(isNoInsuranceProvider) || {
       id: 'INS-DEFAULT',
       name: 'Sans assurance (Tarif direct)',
       defaultCoverageRate: 0,
@@ -134,11 +137,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   const [newAddress, setNewAddress] = useState('');
   const [newEmergencyName, setNewEmergencyName] = useState('');
   const [newEmergencyPhone, setNewEmergencyPhone] = useState('');
-  const [newInsurance, setNewInsurance] = useState(defaultProvider.name);
+  const [newInsurance, setNewInsurance] = useState('');
   const [newInsuranceNum, setNewInsuranceNum] = useState('');
-  const [newCoverageRate, setNewCoverageRate] = useState<number>(
-    defaultProvider.defaultCoverageRate
-  );
+  const [newCoverageRate, setNewCoverageRate] = useState<number>(0);
   const [newAllergies, setNewAllergies] = useState('');
   const [newChronic, setNewChronic] = useState('');
 
@@ -605,8 +606,10 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
       emergencyContactName: newEmergencyName || 'Contact Familial',
       emergencyContactPhone: newEmergencyPhone || '+225 07 00 00 00 00',
       insuranceProvider: newInsurance || defaultProvider.name,
-      insuranceNumber: newInsuranceNum || 'N/A',
-      coverageRate: Math.max(0, Math.min(100, Number(newCoverageRate) || 0)),
+      insuranceNumber: newInsurance ? newInsuranceNum.trim() || 'N/A' : 'N/A',
+      coverageRate: newInsurance
+        ? Math.max(0, Math.min(100, Number(newCoverageRate) || 0))
+        : 0,
       allergies: newAllergies
         ? newAllergies
             .split(',')
@@ -642,7 +645,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     setNewAddress('');
     setNewEmergencyName('');
     setNewEmergencyPhone('');
+    setNewInsurance('');
     setNewInsuranceNum('');
+    setNewCoverageRate(0);
     setNewAllergies('');
     setNewChronic('');
   };
@@ -812,8 +817,9 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
           <button
             type="button"
             onClick={() => {
-              setNewInsurance(defaultProvider.name);
-              setNewCoverageRate(defaultProvider.defaultCoverageRate);
+              setNewInsurance('');
+              setNewInsuranceNum('');
+              setNewCoverageRate(0);
               setShowNewPatientModal(true);
             }}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -1861,6 +1867,11 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                     onChange={(e) => {
                       const val = e.target.value;
                       setNewInsurance(val);
+                      if (!val) {
+                        setNewInsuranceNum('');
+                        setNewCoverageRate(0);
+                        return;
+                      }
                       const found = insuranceProviders.find(
                         (ins) => ins.name === val
                       );
@@ -1870,8 +1881,13 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                     }}
                     className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                   >
+                    <option value="">Aucune assurance (Tarif direct · 0%)</option>
                     {insuranceProviders
-                      .filter((ins) => ins.active || ins.name === newInsurance)
+                      .filter(
+                        (ins) =>
+                          !isNoInsuranceProvider(ins) &&
+                          (ins.active || ins.name === newInsurance)
+                      )
                       .map((ins) => (
                         <option key={ins.id} value={ins.name}>
                           {ins.name} ({ins.defaultCoverageRate}%)
@@ -1885,10 +1901,11 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                   </label>
                   <input
                     type="text"
+                    disabled={!newInsurance}
                     value={newInsuranceNum}
                     onChange={(e) => setNewInsuranceNum(e.target.value)}
-                    placeholder="Ex: MCI-99201"
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                    placeholder={newInsurance ? 'Ex: MCI-99201' : '—'}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono disabled:bg-slate-100 disabled:text-slate-400"
                   />
                 </div>
                 <div>
@@ -1897,11 +1914,12 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                   </label>
                   <input
                     type="number"
+                    disabled={!newInsurance}
                     min={0}
                     max={100}
                     value={newCoverageRate}
                     onChange={(e) => setNewCoverageRate(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono disabled:bg-slate-100 disabled:text-slate-400"
                   />
                 </div>
               </div>
