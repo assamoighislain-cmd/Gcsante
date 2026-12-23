@@ -82,6 +82,55 @@ function computeBmi(weightKg: number, heightCm?: number): string | null {
   return bmi.toFixed(1);
 }
 
+function formatPatientAge(birthDate: string): string | null {
+  if (!birthDate) return null;
+  const match = birthDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const birthYear = Number(match[1]);
+  const birthMonth = Number(match[2]) - 1;
+  const birthDay = Number(match[3]);
+  const birth = new Date(birthYear, birthMonth, birthDay);
+  if (
+    Number.isNaN(birth.getTime()) ||
+    birth.getFullYear() !== birthYear ||
+    birth.getMonth() !== birthMonth ||
+    birth.getDate() !== birthDay
+  ) {
+    return null;
+  }
+  const today = new Date();
+  const todayMid = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate()
+  );
+  if (birth > todayMid) return null;
+
+  let years = todayMid.getFullYear() - birth.getFullYear();
+  const monthDiff = todayMid.getMonth() - birth.getMonth();
+  const dayDiff = todayMid.getDate() - birth.getDate();
+  if (monthDiff < 0 || (monthDiff === 0 && dayDiff < 0)) {
+    years -= 1;
+  }
+  if (years >= 1) {
+    return `${years} ${years > 1 ? 'ans' : 'an'}`;
+  }
+  let months =
+    (todayMid.getFullYear() - birth.getFullYear()) * 12 +
+    (todayMid.getMonth() - birth.getMonth());
+  if (dayDiff < 0) {
+    months -= 1;
+  }
+  if (months >= 1) {
+    return `${months} mois`;
+  }
+  const days = Math.max(
+    0,
+    Math.floor((todayMid.getTime() - birth.getTime()) / (1000 * 60 * 60 * 24))
+  );
+  return `${days} ${days > 1 ? 'jours' : 'jour'}`;
+}
+
 export const PatientsModule: React.FC<PatientsModuleProps> = ({
   patients,
   admissions = [],
@@ -906,8 +955,11 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                         <span className="text-sm font-semibold text-slate-900 truncate">
                           {p.fullName}
                         </span>
-                        <span className="text-xs text-slate-500 font-mono tabular-nums">
-                          · {p.gender} · Grp {p.bloodGroup}
+                        <span className="text-xs text-slate-500 font-mono tabular-nums shrink-0">
+                          {(() => {
+                            const age = formatPatientAge(p.birthDate);
+                            return `· ${age ? `${age} · ` : ''}${p.gender} · Grp ${p.bloodGroup}`;
+                          })()}
                         </span>
                       </div>
                       <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
@@ -954,10 +1006,20 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
               {/* Patient Record Header & Fast Actions */}
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-5 border-b border-slate-200">
                 <div>
-                  <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-teal-700">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums text-teal-700">
                     <span>DOSSIER N° {selectedPatient.id}</span>
                     <span>·</span>
-                    <span>Né(e) le {selectedPatient.birthDate}</span>
+                    <span>
+                      Né(e) le {selectedPatient.birthDate}
+                      {(() => {
+                        const age = formatPatientAge(selectedPatient.birthDate);
+                        return age ? (
+                          <strong className="ml-1.5 text-slate-800">
+                            ({age})
+                          </strong>
+                        ) : null;
+                      })()}
+                    </span>
                     <span>·</span>
                     <span>Groupe sanguin {selectedPatient.bloodGroup}</span>
                   </div>
@@ -2841,10 +2903,18 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                   </div>
                   <div>
                     <span className="block text-[10px] uppercase tracking-wider text-slate-500">
-                      Date de naissance
+                      Date de naissance & Âge
                     </span>
                     <span className="font-mono font-semibold text-slate-900 tabular-nums">
                       {selectedPatient.birthDate}
+                      {(() => {
+                        const age = formatPatientAge(selectedPatient.birthDate);
+                        return age ? (
+                          <span className="ml-1.5 font-sans font-semibold text-slate-700">
+                            ({age})
+                          </span>
+                        ) : null;
+                      })()}
                     </span>
                   </div>
                   <div>

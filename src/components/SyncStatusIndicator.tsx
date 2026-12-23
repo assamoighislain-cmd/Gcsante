@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   CloudOff,
   Loader2,
+  LogIn,
   RefreshCw,
+  WifiOff,
   X,
 } from 'lucide-react';
 
@@ -13,6 +15,7 @@ export type DataSyncStatus =
   | 'loading'
   | 'saving'
   | 'synced'
+  | 'offline'
   | 'local_only'
   | 'error';
 
@@ -55,6 +58,25 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
         <span className="hidden xl:inline">Sauvegarde…</span>
       </span>
+    );
+  }
+
+  if (syncState.status === 'offline') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-300 hover:bg-amber-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        title="Mode hors ligne actif — modifications sauvegardées localement et mises en file d’attente"
+      >
+        <WifiOff className="w-3.5 h-3.5 shrink-0" />
+        <span className="hidden sm:inline">
+          Hors ligne
+          {syncState.pendingKeysCount && syncState.pendingKeysCount > 0
+            ? ` (${syncState.pendingKeysCount})`
+            : ''}
+        </span>
+      </button>
     );
   }
 
@@ -109,16 +131,83 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
 interface SyncStatusBannerProps {
   syncState: DataSyncState;
   showDetails: boolean;
+  isOfflineSession?: boolean;
+  isOnline?: boolean;
   onRetry: () => void;
+  onReconnectLogin?: () => void;
   onDismiss: () => void;
 }
 
 export const SyncStatusBanner: React.FC<SyncStatusBannerProps> = ({
   syncState,
   showDetails,
+  isOfflineSession = false,
+  isOnline = true,
   onRetry,
+  onReconnectLogin,
   onDismiss,
 }) => {
+  if (syncState.status === 'offline') {
+    const canReconnectNow = isOfflineSession && isOnline && onReconnectLogin;
+    if (!showDetails && !canReconnectNow) {
+      return null;
+    }
+    return (
+      <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 no-print">
+        <div className="flex items-start sm:items-center gap-2 min-w-0">
+          <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+          <span className="leading-snug">
+            {canReconnectNow ? (
+              <>
+                <strong className="font-semibold">
+                  Connexion réseau détectée :
+                </strong>{' '}
+                reconnectez-vous pour synchroniser vos données locales avec le
+                serveur
+                {syncState.pendingKeysCount && syncState.pendingKeysCount > 0
+                  ? ` (${syncState.pendingKeysCount} section(s) modifiée(s) hors ligne)`
+                  : ''}
+                .
+              </>
+            ) : (
+              <>
+                <strong className="font-semibold">Mode hors ligne actif :</strong>{' '}
+                vous pouvez continuer à travailler normalement. Vos modifications
+                sont enregistrées sur cet appareil et seront synchronisées
+                automatiquement au retour de la connexion
+                {syncState.pendingKeysCount && syncState.pendingKeysCount > 0
+                  ? ` (${syncState.pendingKeysCount} section(s) en attente)`
+                  : ''}
+                .
+              </>
+            )}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {canReconnectNow ? (
+            <button
+              type="button"
+              onClick={onReconnectLogin}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors cursor-pointer"
+            >
+              <LogIn className="w-3 h-3 shrink-0" />
+              Se reconnecter & synchroniser
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="p-1 text-amber-700 hover:text-amber-950 rounded-md cursor-pointer"
+              title="Masquer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (syncState.status === 'error') {
     return (
       <div className="bg-red-50 border-b border-red-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-red-900 no-print">

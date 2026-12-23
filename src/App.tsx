@@ -104,6 +104,12 @@ import {
   sanitizePatientCounterConfig,
 } from './utils/patientCounter';
 import {
+  addOfflineDirtyKeys,
+  clearOfflineDirtyKeys,
+  readOfflineDirtyKeys,
+  saveOfflineUserProfile,
+} from './utils/offlineStorage';
+import {
   applyPrintLayoutRules,
   resolveDocumentLayout,
 } from './utils/documentLayoutEngine';
@@ -436,6 +442,13 @@ export default function App() {
   const [authSession, setAuthSession] = useState<AuthenticatedSession | null>(
     null
   );
+  const [isOfflineSession, setIsOfflineSession] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [offlinePendingCount, setOfflinePendingCount] = useState<number>(
+    () => readOfflineDirtyKeys().length
+  );
   const [managedUsers, setManagedUsers] = useState<ManagedUserAccount[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
 
@@ -455,9 +468,14 @@ export default function App() {
     null
   );
 
-  // Fetch Admin-managed user accounts strictly when authenticated as Administrator
+  // Fetch Admin-managed user accounts strictly when authenticated online as Administrator
   useEffect(() => {
-    if (!authSession || authSession.user.role !== 'admin') {
+    if (
+      !authSession ||
+      !authSession.token ||
+      !navigator.onLine ||
+      authSession.user.role !== 'admin'
+    ) {
       setManagedUsers([]);
       setUsersLoading(false);
       return;
@@ -925,7 +943,11 @@ export default function App() {
 
   const remoteSyncEnabledRef = useRef<boolean>(false);
   const isHydratingRemoteRef = useRef<boolean>(false);
+  const isPullingRemoteRef = useRef<boolean>(false);
+  const isSavingRemoteRef = useRef<boolean>(false);
+  const lastBackgroundPullAtRef = useRef<number>(0);
   const lastSyncedSnapshotRef = useRef<Record<string, string>>({});
+  const offlineBaselineSnapshotRef = useRef<Record<string, string>>({});
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syncAttemptRef = useRef<number>(0);
   const pendingSyncRef = useRef<boolean>(false);
@@ -1010,6 +1032,119 @@ export default function App() {
     return { changed, nextSnapshots, keys: Object.keys(changed) };
   };
 
+  const applyRemoteCollections = (
+    cols: Record<string, unknown>,
+    options?: { onlyChanged?: boolean; skipKeys?: Set<string> }
+  ): string[] => {
+    const onlyChanged = Boolean(options?.onlyChanged);
+    const skipKeys = options?.skipKeys;
+    const appliedKeys: string[] = [];
+
+    const shouldApply = (key: string, value: unknown): string | null => {
+      if (skipKeys?.has(key)) return null;
+      let serialized: string;
+      try {
+        serialized = JSON.stringify(value);
+      } catch {
+        return null;
+      }
+      if (onlyChanged && lastSyncedSnapshotRef.current[key] === serialized) {
+        return null;
+      }
+      return serialized;
+    };
+
+    const recordApplied = (key: string, serialized: string) => {
+      lastSyncedSnapshotRef.current[key] = serialized;
+      appliedKeys.push(key);
+    };
+
+    const applyArray = <T,>(
+      key: string,
+      setter: (items: T[]) => void,
+      transform?: (items: T[]) => T[]
+    ) => {
+      const value = cols[key];
+      if (!Array.isArray(value)) return;
+      const serialized = shouldApply(key, value);
+      if (serialized === null) return;
+      setter(transform ? transform(value as T[]) : (value as T[]));
+      recordApplied(key, serialized);
+    };
+
+    applyArray<Patient>('patients', setPatients, (items) =>
+      items.map((p) => ({ ...p, barcode: getPatientBarcode(p) }))
+    );
+    applyArray<InsuranceProvider>('insuranceProviders', setInsuranceProviders);
+    applyArray<Practitioner>('practitioners', setPractitioners, (items) =>
+      items.map((p) => ({ ...p, active: p.active !== false }))
+    );
+    applyArray<Admission>('admissions', setAdmissions);
+    applyArray<Appointment>('appointments', setAppointments);
+    applyArray<Invoice>('invoices', setInvoices);
+    applyArray<Receipt>('receipts', setReceipts);
+    applyArray<StorageLocation>('storageLocations', setStorageLocations);
+    applyArray<MedicationCatalogItem>(
+      'medicationCatalog',
+      setMedicationCatalog
+    );
+    applyArray<PharmacySupplier>('pharmacySuppliers', setPharmacySuppliers);
+    applyArray<GoodsReceipt>('goodsReceipts', setGoodsReceipts);
+    applyArray<StockTransfer>('stockTransfers', setStockTransfers);
+    applyArray<StockInventory>('stockInventories', setStockInventories);
+    applyArray<MonthlyStockClosing>(
+      'monthlyStockClosings',
+      setMonthlyStockClosings
+    );
+    applyArray<ManualStockMovement>(
+      'manualStockMovements',
+      setManualStockMovements
+    );
+    applyArray<MedicationBatch>('medications', setMedications);
+    applyArray<PharmacyInvoice>('pharmacyInvoices', setPharmacyInvoices);
+    applyArray<PharmacyReceipt>('pharmacyReceipts', setPharmacyReceipts);
+    applyArray<InsuranceBordereau>(
+      'pharmacyInsuranceBordereaux',
+      setPharmacyInsuranceBordereaux
+    );
+    applyArray<DispensationRecord>('dispensations', setDispensations);
+    applyArray<PractitionerThread>('threads', setThreads);
+    applyArray<MonthlyActivityStat>('monthlyStats', setMonthlyStats);
+
+    if (
+      cols.documentHeaderConfig &&
+      typeof cols.documentHeaderConfig === 'object'
+    ) {
+      const serialized = shouldApply(
+        'documentHeaderConfig',
+        cols.documentHeaderConfig
+      );
+      if (serialized !== null) {
+        setDocumentHeaderConfig(
+          cols.documentHeaderConfig as DocumentHeaderConfig
+        );
+        recordApplied('documentHeaderConfig', serialized);
+      }
+    }
+    if (
+      cols.patientCounterConfig &&
+      typeof cols.patientCounterConfig === 'object'
+    ) {
+      const serialized = shouldApply(
+        'patientCounterConfig',
+        cols.patientCounterConfig
+      );
+      if (serialized !== null) {
+        setPatientCounterConfig(
+          sanitizePatientCounterConfig(cols.patientCounterConfig)
+        );
+        recordApplied('patientCounterConfig', serialized);
+      }
+    }
+
+    return appliedKeys;
+  };
+
   const flushRemoteSync = async (options?: {
     keepalive?: boolean;
   }): Promise<void> => {
@@ -1029,8 +1164,20 @@ export default function App() {
       return;
     }
 
+    if (!navigator.onLine) {
+      const mergedDirty = addOfflineDirtyKeys(keys);
+      setOfflinePendingCount(mergedDirty.length);
+      pendingSyncRef.current = true;
+      setSyncState({
+        status: 'offline',
+        pendingKeysCount: mergedDirty.length,
+      });
+      return;
+    }
+
     const attemptId = ++syncAttemptRef.current;
     pendingSyncRef.current = true;
+    isSavingRemoteRef.current = true;
     setSyncState((prev) => ({
       ...prev,
       status: 'saving',
@@ -1062,11 +1209,13 @@ export default function App() {
           res,
           'Impossible de sauvegarder vos modifications.'
         );
+        const mergedDirty = addOfflineDirtyKeys(keys);
+        setOfflinePendingCount(mergedDirty.length);
         pendingSyncRef.current = true;
         setSyncState({
           status: 'error',
           errorMessage: msg,
-          pendingKeysCount: keys.length,
+          pendingKeysCount: mergedDirty.length,
         });
         return;
       }
@@ -1081,6 +1230,8 @@ export default function App() {
         ...lastSyncedSnapshotRef.current,
         ...nextSnapshots,
       };
+      const remainingDirty = clearOfflineDirtyKeys(keys);
+      setOfflinePendingCount(remainingDirty.length);
       const remaining = computePendingChanges(latestStateMapRef.current);
       pendingSyncRef.current = remaining.keys.length > 0;
       setSyncState({
@@ -1090,13 +1241,107 @@ export default function App() {
       });
     } catch {
       if (attemptId !== syncAttemptRef.current) return;
+      const mergedDirty = addOfflineDirtyKeys(keys);
+      setOfflinePendingCount(mergedDirty.length);
       pendingSyncRef.current = true;
-      setSyncState({
-        status: 'error',
-        errorMessage:
-          'Serveur inaccessible : vérifiez votre connexion réseau avant de réessayer.',
-        pendingKeysCount: keys.length,
+      if (!navigator.onLine) {
+        setSyncState({
+          status: 'offline',
+          pendingKeysCount: mergedDirty.length,
+        });
+      } else {
+        setSyncState({
+          status: 'error',
+          errorMessage:
+            'Serveur inaccessible : vos modifications restent conservées localement et seront renvoyées automatiquement.',
+          pendingKeysCount: mergedDirty.length,
+        });
+      }
+    } finally {
+      if (attemptId === syncAttemptRef.current) {
+        isSavingRemoteRef.current = false;
+      }
+    }
+  };
+
+  const pullRemoteUpdatesSilent = async (options?: {
+    force?: boolean;
+  }): Promise<void> => {
+    const token = authSession?.token;
+    if (
+      !token ||
+      !navigator.onLine ||
+      !remoteSyncEnabledRef.current ||
+      isHydratingRemoteRef.current ||
+      isPullingRemoteRef.current ||
+      isSavingRemoteRef.current
+    ) {
+      return;
+    }
+
+    const now = Date.now();
+    if (!options?.force && now - lastBackgroundPullAtRef.current < 4000) {
+      return;
+    }
+
+    // If there are unsaved local edits, silently retry pushing them first
+    // so remote snapshots never overwrite user work.
+    if (pendingSyncRef.current) {
+      lastBackgroundPullAtRef.current = now;
+      await flushRemoteSync();
+      return;
+    }
+
+    isPullingRemoteRef.current = true;
+    lastBackgroundPullAtRef.current = now;
+    try {
+      const res = await fetch('/api/data', {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
       });
+      if (res.status === 401) {
+        setAuthSession(null);
+        return;
+      }
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        configured?: boolean;
+        collections?: Record<string, unknown>;
+      };
+      if (data?.configured !== true || !data.collections) return;
+
+      // Re-check for local unsaved edits made while the GET was in flight.
+      const { keys: dirtyKeys } = computePendingChanges(
+        latestStateMapRef.current
+      );
+      const skipKeys = new Set(dirtyKeys);
+
+      isHydratingRemoteRef.current = true;
+      const updatedKeys = applyRemoteCollections(data.collections, {
+        onlyChanged: true,
+        skipKeys,
+      });
+      setTimeout(() => {
+        isHydratingRemoteRef.current = false;
+      }, 0);
+
+      if (updatedKeys.length > 0) {
+        setSyncState((prev) =>
+          prev.status === 'error' || prev.status === 'synced'
+            ? {
+                status: 'synced',
+                lastSyncedAt: formatSyncTime(),
+                pendingKeysCount: dirtyKeys.length,
+              }
+            : prev
+        );
+      }
+    } catch {
+      // Completely silent background check: keep app usable without popups or flicker
+    } finally {
+      isPullingRemoteRef.current = false;
     }
   };
 
@@ -1114,7 +1359,7 @@ export default function App() {
       handleRetrySync();
       return;
     }
-    if (syncState.status === 'local_only') {
+    if (syncState.status === 'local_only' || syncState.status === 'offline') {
       setShowSyncDetails((prev) => !prev);
       return;
     }
@@ -1123,19 +1368,41 @@ export default function App() {
     }
   };
 
-  // Load operational collections from Supabase when configured and authenticated
+  // Load operational collections from Supabase when configured and authenticated online
   useEffect(() => {
     if (!authSession) {
       remoteSyncEnabledRef.current = false;
       isHydratingRemoteRef.current = false;
       pendingSyncRef.current = false;
       lastSyncedSnapshotRef.current = {};
+      offlineBaselineSnapshotRef.current = {};
       if (syncTimerRef.current) {
         clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
       }
       setSyncState({ status: 'idle' });
       setShowSyncDetails(false);
+      return;
+    }
+
+    const existingDirty = readOfflineDirtyKeys();
+    setOfflinePendingCount(existingDirty.length);
+
+    if (!authSession.token || !navigator.onLine) {
+      remoteSyncEnabledRef.current = false;
+      const baseline: Record<string, string> = {};
+      for (const [k, v] of Object.entries(latestStateMapRef.current)) {
+        try {
+          baseline[k] = JSON.stringify(v);
+        } catch {
+          // ignore
+        }
+      }
+      offlineBaselineSnapshotRef.current = baseline;
+      setSyncState({
+        status: 'offline',
+        pendingKeysCount: existingDirty.length,
+      });
       return;
     }
 
@@ -1148,6 +1415,7 @@ export default function App() {
     }));
 
     fetch('/api/data', {
+      cache: 'no-store',
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -1184,126 +1452,27 @@ export default function App() {
 
         const cols = (data.collections || {}) as Record<string, unknown>;
         const keys = Object.keys(cols);
+        const offlineDirtyKeys = readOfflineDirtyKeys();
+        const skipDirtySet = new Set(offlineDirtyKeys);
 
         isHydratingRemoteRef.current = true;
         if (keys.length > 0) {
-          if (Array.isArray(cols.patients)) {
-            setPatients(
-              (cols.patients as Patient[]).map((p) => ({
-                ...p,
-                barcode: getPatientBarcode(p),
-              }))
-            );
+          // Never overwrite collections that were edited locally while offline.
+          applyRemoteCollections(cols, { skipKeys: skipDirtySet });
+          if (offlineDirtyKeys.length > 0) {
+            pendingSyncRef.current = true;
+            setOfflinePendingCount(offlineDirtyKeys.length);
+            setSyncState({
+              status: 'saving',
+              pendingKeysCount: offlineDirtyKeys.length,
+            });
+          } else {
+            pendingSyncRef.current = false;
+            setSyncState({
+              status: 'synced',
+              lastSyncedAt: formatSyncTime(),
+            });
           }
-          if (Array.isArray(cols.insuranceProviders)) {
-            setInsuranceProviders(
-              cols.insuranceProviders as InsuranceProvider[]
-            );
-          }
-          if (Array.isArray(cols.practitioners)) {
-            setPractitioners(
-              (cols.practitioners as Practitioner[]).map((p) => ({
-                ...p,
-                active: p.active !== false,
-              }))
-            );
-          }
-          if (Array.isArray(cols.admissions)) {
-            setAdmissions(cols.admissions as Admission[]);
-          }
-          if (Array.isArray(cols.appointments)) {
-            setAppointments(cols.appointments as Appointment[]);
-          }
-          if (Array.isArray(cols.invoices)) {
-            setInvoices(cols.invoices as Invoice[]);
-          }
-          if (Array.isArray(cols.receipts)) {
-            setReceipts(cols.receipts as Receipt[]);
-          }
-          if (Array.isArray(cols.storageLocations)) {
-            setStorageLocations(cols.storageLocations as StorageLocation[]);
-          }
-          if (Array.isArray(cols.medicationCatalog)) {
-            setMedicationCatalog(
-              cols.medicationCatalog as MedicationCatalogItem[]
-            );
-          }
-          if (Array.isArray(cols.pharmacySuppliers)) {
-            setPharmacySuppliers(cols.pharmacySuppliers as PharmacySupplier[]);
-          }
-          if (Array.isArray(cols.goodsReceipts)) {
-            setGoodsReceipts(cols.goodsReceipts as GoodsReceipt[]);
-          }
-          if (Array.isArray(cols.stockTransfers)) {
-            setStockTransfers(cols.stockTransfers as StockTransfer[]);
-          }
-          if (Array.isArray(cols.stockInventories)) {
-            setStockInventories(cols.stockInventories as StockInventory[]);
-          }
-          if (Array.isArray(cols.monthlyStockClosings)) {
-            setMonthlyStockClosings(
-              cols.monthlyStockClosings as MonthlyStockClosing[]
-            );
-          }
-          if (Array.isArray(cols.manualStockMovements)) {
-            setManualStockMovements(
-              cols.manualStockMovements as ManualStockMovement[]
-            );
-          }
-          if (Array.isArray(cols.medications)) {
-            setMedications(cols.medications as MedicationBatch[]);
-          }
-          if (Array.isArray(cols.pharmacyInvoices)) {
-            setPharmacyInvoices(cols.pharmacyInvoices as PharmacyInvoice[]);
-          }
-          if (Array.isArray(cols.pharmacyReceipts)) {
-            setPharmacyReceipts(cols.pharmacyReceipts as PharmacyReceipt[]);
-          }
-          if (Array.isArray(cols.pharmacyInsuranceBordereaux)) {
-            setPharmacyInsuranceBordereaux(
-              cols.pharmacyInsuranceBordereaux as InsuranceBordereau[]
-            );
-          }
-          if (Array.isArray(cols.dispensations)) {
-            setDispensations(cols.dispensations as DispensationRecord[]);
-          }
-          if (Array.isArray(cols.threads)) {
-            setThreads(cols.threads as PractitionerThread[]);
-          }
-          if (Array.isArray(cols.monthlyStats)) {
-            setMonthlyStats(cols.monthlyStats as MonthlyActivityStat[]);
-          }
-          if (
-            cols.documentHeaderConfig &&
-            typeof cols.documentHeaderConfig === 'object'
-          ) {
-            setDocumentHeaderConfig(
-              cols.documentHeaderConfig as DocumentHeaderConfig
-            );
-          }
-          if (
-            cols.patientCounterConfig &&
-            typeof cols.patientCounterConfig === 'object'
-          ) {
-            setPatientCounterConfig(
-              sanitizePatientCounterConfig(cols.patientCounterConfig)
-            );
-          }
-
-          const snapshot: Record<string, string> = {};
-          for (const [k, v] of Object.entries(cols)) {
-            try {
-              snapshot[k] = JSON.stringify(v);
-            } catch {
-              // ignore non-serializable values
-            }
-          }
-          lastSyncedSnapshotRef.current = snapshot;
-          pendingSyncRef.current = false;
-          setSyncState({
-            status: 'synced',
-            lastSyncedAt: formatSyncTime(),
-          });
         } else {
           // Brand-new Supabase database: seed with current local collections once
           const seed = latestStateMapRef.current;
@@ -1360,18 +1529,30 @@ export default function App() {
 
         remoteSyncEnabledRef.current = true;
         setShowSyncDetails(false);
+        const hasOfflineQueue = readOfflineDirtyKeys().length > 0;
         setTimeout(() => {
           isHydratingRemoteRef.current = false;
+          if (hasOfflineQueue && !cancelled) {
+            void flushRemoteSync();
+          }
         }, 0);
       })
       .catch(() => {
         if (!cancelled) {
           remoteSyncEnabledRef.current = false;
-          setSyncState({
-            status: 'error',
-            errorMessage:
-              'Serveur inaccessible : impossible de vérifier la synchronisation.',
-          });
+          if (!navigator.onLine) {
+            setSyncState({
+              status: 'offline',
+              pendingKeysCount: readOfflineDirtyKeys().length,
+            });
+          } else {
+            setSyncState({
+              status: 'error',
+              errorMessage:
+                'Serveur inaccessible : impossible de vérifier la synchronisation. Vos données locales restent accessibles.',
+              pendingKeysCount: readOfflineDirtyKeys().length,
+            });
+          }
         }
       });
 
@@ -1414,11 +1595,41 @@ export default function App() {
       // ignore storage quota errors
     }
 
-    if (
-      !authSession ||
-      !remoteSyncEnabledRef.current ||
-      isHydratingRemoteRef.current
-    ) {
+    if (!authSession || isHydratingRemoteRef.current) {
+      return;
+    }
+
+    // Track locally edited collections while offline so reconnecting online
+    // pushes them cleanly without being overwritten by stale server data.
+    if (isOfflineSession || !navigator.onLine) {
+      const refSnapshot =
+        Object.keys(lastSyncedSnapshotRef.current).length > 0
+          ? lastSyncedSnapshotRef.current
+          : offlineBaselineSnapshotRef.current;
+      const offlineChanged: string[] = [];
+      for (const [key, value] of Object.entries(stateMap)) {
+        try {
+          const serialized = JSON.stringify(value);
+          if (refSnapshot[key] !== undefined && refSnapshot[key] !== serialized) {
+            offlineChanged.push(key);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (offlineChanged.length > 0) {
+        const mergedDirty = addOfflineDirtyKeys(offlineChanged);
+        setOfflinePendingCount(mergedDirty.length);
+        pendingSyncRef.current = true;
+        setSyncState({
+          status: 'offline',
+          pendingKeysCount: mergedDirty.length,
+        });
+      }
+      return;
+    }
+
+    if (!remoteSyncEnabledRef.current) {
       return;
     }
 
@@ -1433,30 +1644,107 @@ export default function App() {
       void flushRemoteSync();
     }, 600);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig]);
+  }, [authSession, isOfflineSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig]);
 
-  // Flush pending remote changes when tab is hidden or warn before closing unsaved remote edits
+  // Track live connectivity, silent background polling, focus refresh, online auto-retry, and safe unload flush
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && pendingSyncRef.current) {
-        void flushRemoteSync({ keepalive: true });
+    const handleGlobalOnline = () => {
+      setIsOnline(true);
+      if (!authSession) return;
+      if (isOfflineSession) {
+        setSyncState({
+          status: 'offline',
+          pendingKeysCount: readOfflineDirtyKeys().length,
+        });
+        return;
+      }
+      if (!remoteSyncEnabledRef.current) {
+        setSyncRetryNonce((n) => n + 1);
+        return;
+      }
+      if (pendingSyncRef.current || readOfflineDirtyKeys().length > 0) {
+        void flushRemoteSync();
+      } else {
+        void pullRemoteUpdatesSilent({ force: true });
       }
     };
+
+    const handleGlobalOffline = () => {
+      setIsOnline(false);
+      if (!authSession) return;
+      const dirtyCount = readOfflineDirtyKeys().length;
+      setSyncState({
+        status: 'offline',
+        pendingKeysCount: dirtyCount,
+      });
+    };
+
+    window.addEventListener('online', handleGlobalOnline);
+    window.addEventListener('offline', handleGlobalOffline);
+
+    if (!authSession) {
+      return () => {
+        window.removeEventListener('online', handleGlobalOnline);
+        window.removeEventListener('offline', handleGlobalOffline);
+      };
+    }
+
+    const BACKGROUND_PULL_INTERVAL_MS = 20 * 1000;
+    const intervalId = window.setInterval(() => {
+      if (
+        !isOfflineSession &&
+        document.visibilityState === 'visible' &&
+        navigator.onLine
+      ) {
+        void pullRemoteUpdatesSilent();
+      }
+    }, BACKGROUND_PULL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (!isOfflineSession && navigator.onLine && pendingSyncRef.current) {
+          void flushRemoteSync({ keepalive: true });
+        }
+      } else if (
+        document.visibilityState === 'visible' &&
+        !isOfflineSession &&
+        navigator.onLine
+      ) {
+        void pullRemoteUpdatesSilent();
+      }
+    };
+
+    const handleFocus = () => {
+      if (!isOfflineSession && navigator.onLine) {
+        void pullRemoteUpdatesSilent();
+      }
+    };
+
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (remoteSyncEnabledRef.current && pendingSyncRef.current) {
+      if (
+        !isOfflineSession &&
+        remoteSyncEnabledRef.current &&
+        pendingSyncRef.current
+      ) {
         void flushRemoteSync({ keepalive: true });
         e.preventDefault();
         e.returnValue = '';
       }
     };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocus);
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
+      window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleGlobalOnline);
+      window.removeEventListener('offline', handleGlobalOffline);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession?.token]);
+  }, [authSession?.token, isOfflineSession]);
 
   useEffect(() => {
     applyPrintLayoutRules(resolveDocumentLayout(documentHeaderConfig));
@@ -1570,45 +1858,55 @@ export default function App() {
     pharmacySubTab,
   ]);
 
-  const handleAuthenticated = (session: AuthenticatedSession) => {
-    setAuthSession(session);
+  const applyWorkspaceNavigationForUser = (
+    user: AuthenticatedSession['user']
+  ) => {
     setMobileMenuOpen(false);
     setPreselectedPatientId(null);
 
     if (
-      session.user.role === 'admin' ||
-      session.user.userRole === 'admin' ||
-      session.user.userRole === 'gerant'
+      user.role === 'admin' ||
+      user.userRole === 'admin' ||
+      user.userRole === 'gerant'
     ) {
       setActiveTab('dashboard');
       setBureauEntreeSubTab('facturation');
       setPharmacySubTab('facturation');
       setBureauEntreeMenuOpen(true);
       setPharmacyMenuOpen(true);
-    } else if (session.user.pole === 'bureau_entree') {
+    } else if (user.pole === 'bureau_entree') {
       setActiveTab('billing_cashier');
       setBureauEntreeSubTab(
-        session.user.service === 'caisse' ? 'caisse' : 'facturation'
+        user.service === 'caisse' ? 'caisse' : 'facturation'
       );
       setBureauEntreeMenuOpen(true);
-    } else if (
-      session.user.userRole === 'pgp' ||
-      session.user.service === 'stock'
-    ) {
+    } else if (user.userRole === 'pgp' || user.service === 'stock') {
       setActiveTab('pharmacy');
       setPharmacySubTab('etat_stock');
       setPharmacyMenuOpen(true);
     } else {
       setActiveTab('pharmacy');
-      setPharmacySubTab(
-        session.user.service === 'caisse' ? 'caisse' : 'facturation'
-      );
+      setPharmacySubTab(user.service === 'caisse' ? 'caisse' : 'facturation');
       setPharmacyMenuOpen(true);
     }
   };
 
+  const handleAuthenticated = (session: AuthenticatedSession) => {
+    saveOfflineUserProfile(session.user);
+    setIsOfflineSession(false);
+    setAuthSession(session);
+    applyWorkspaceNavigationForUser(session.user);
+  };
+
+  const handleContinueOffline = (user: AuthenticatedSession['user']) => {
+    setIsOfflineSession(true);
+    setAuthSession({ token: '', user });
+    applyWorkspaceNavigationForUser(user);
+  };
+
   const handleLogout = async () => {
     const token = authSession?.token;
+    setIsOfflineSession(false);
     setAuthSession(null);
     setManagedUsers([]);
     setMobileMenuOpen(false);
@@ -2730,6 +3028,8 @@ export default function App() {
     setMonthlyStats(INITIAL_MONTHLY_STATS);
     setDocumentHeaderConfig(INITIAL_DOCUMENT_HEADER_CONFIG);
     setPatientCounterConfig({ ...DEFAULT_PATIENT_COUNTER_CONFIG });
+    clearOfflineDirtyKeys();
+    setOfflinePendingCount(0);
   };
 
   const currentNav =
@@ -2751,12 +3051,15 @@ export default function App() {
     .filter((u) => u.userRole === 'pharmacie')
     .map(managedUserToProfile);
 
-  // Opening Gate: Require authentication before rendering the application workspace
+  // Opening Gate: Require authentication online, or allow continuing with cached profile when offline
   if (!authSession) {
     return (
       <>
-        <OfflineIndicator />
-        <LoginPage onAuthenticated={handleAuthenticated} />
+        <OfflineIndicator pendingCount={offlinePendingCount} />
+        <LoginPage
+          onAuthenticated={handleAuthenticated}
+          onContinueOffline={handleContinueOffline}
+        />
       </>
     );
   }
@@ -3322,7 +3625,10 @@ export default function App() {
         <SyncStatusBanner
           syncState={syncState}
           showDetails={showSyncDetails}
+          isOfflineSession={isOfflineSession}
+          isOnline={isOnline}
           onRetry={handleRetrySync}
+          onReconnectLogin={handleLogout}
           onDismiss={() => setShowSyncDetails(false)}
         />
 
@@ -3495,7 +3801,7 @@ export default function App() {
           )}
         </main>
       </div>
-      <OfflineIndicator />
+      <OfflineIndicator pendingCount={offlinePendingCount} />
     </div>
   );
 }

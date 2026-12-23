@@ -7,12 +7,20 @@ import {
   Lock,
   Mail,
   ShieldCheck,
+  WifiOff,
 } from 'lucide-react';
 import { AuthenticatedSession } from '../types/gcsante';
+import {
+  clearOfflineUserProfile,
+  OfflineUserProfileSnapshot,
+  readOfflineDirtyKeys,
+  readOfflineUserProfile,
+} from '../utils/offlineStorage';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginPageProps {
   onAuthenticated: (session: AuthenticatedSession) => void;
+  onContinueOffline?: (user: AuthenticatedSession['user']) => void;
 }
 
 interface AuthStatusResponse {
@@ -21,9 +29,18 @@ interface AuthStatusResponse {
   defaultAdminEmail: string;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({
+  onAuthenticated,
+  onContinueOffline,
+}) => {
   const [statusLoading, setStatusLoading] = useState<boolean>(true);
   const [requiresSetup, setRequiresSetup] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [offlineProfile, setOfflineProfile] =
+    useState<OfflineUserProfileSnapshot | null>(() => readOfflineUserProfile());
+  const offlinePendingCount = readOfflineDirtyKeys().length;
 
   const [email, setEmail] = useState<string>('admin@gcsante.com');
   const [password, setPassword] = useState<string>('');
@@ -34,8 +51,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated }) => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      setErrorMessage(null);
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setOfflineProfile(readOfflineUserProfile());
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
+    if (!isOnline) {
+      setStatusLoading(false);
+      return;
+    }
     const fetchAuthStatus = async () => {
+      setStatusLoading(true);
       try {
         const response = await fetch('/api/auth/status');
         if (!response.ok) {
@@ -61,7 +100,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated }) => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isOnline]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -248,7 +287,59 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated }) => {
                 </p>
               </div>
 
-              {errorMessage && (
+              {!isOnline && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3 text-xs text-amber-950">
+                  <div className="flex items-start gap-2.5">
+                    <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-semibold">
+                        Connexion Internet indisponible
+                      </p>
+                      <p className="text-amber-900 leading-relaxed">
+                        {offlineProfile
+                          ? 'Les données de cet appareil sont disponibles localement. Vous pouvez continuer votre travail hors ligne : vos modifications seront synchronisées au retour de la connexion.'
+                          : 'Une première connexion en ligne est nécessaire sur cet appareil pour activer l’accès hors ligne.'}
+                      </p>
+                    </div>
+                  </div>
+                  {offlineProfile && onContinueOffline && (
+                    <div className="pt-2 border-t border-amber-200/80 space-y-2.5">
+                      <div className="text-[11px] text-amber-900">
+                        Dernière session vérifiée :{' '}
+                        <strong className="font-semibold">
+                          {offlineProfile.user.fullName}
+                        </strong>{' '}
+                        ({offlineProfile.user.email})
+                        {offlinePendingCount > 0 && (
+                          <span className="block mt-0.5 font-medium text-amber-800">
+                            {offlinePendingCount} section(s) modifiée(s) en
+                            attente de synchronisation.
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onContinueOffline(offlineProfile.user)}
+                        className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg transition-colors cursor-pointer"
+                      >
+                        Continuer en mode hors ligne
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearOfflineUserProfile();
+                          setOfflineProfile(null);
+                        }}
+                        className="w-full text-[11px] text-amber-800 hover:underline cursor-pointer"
+                      >
+                        Oublier ce profil hors ligne
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {errorMessage && isOnline && (
                 <div
                   role="alert"
                   className="p-3.5 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-900"
