@@ -167,6 +167,30 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   // Insurance history toggle
   const [showInsuranceHistory, setShowInsuranceHistory] = useState(false);
 
+  // Modal state for editing patient allergies & medical background
+  const [showAllergiesModal, setShowAllergiesModal] = useState(false);
+  const [editAllergies, setEditAllergies] = useState<string[]>([]);
+  const [allergyInput, setAllergyInput] = useState('');
+  const [editChronicConditions, setEditChronicConditions] = useState<string[]>(
+    []
+  );
+  const [chronicInput, setChronicInput] = useState('');
+
+  // Modal state for editing full patient record (identity, status, contact, emergency)
+  const [showEditPatientModal, setShowEditPatientModal] = useState(false);
+  const [editFullName, setEditFullName] = useState('');
+  const [editBirthDate, setEditBirthDate] = useState('');
+  const [editGender, setEditGender] = useState<'F' | 'M'>('F');
+  const [editBloodGroup, setEditBloodGroup] =
+    useState<Patient['bloodGroup']>('O+');
+  const [editStatus, setEditStatus] = useState<Patient['status']>('Actif');
+  const [editPhone, setEditPhone] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [editEmergencyName, setEditEmergencyName] = useState('');
+  const [editEmergencyPhone, setEditEmergencyPhone] = useState('');
+  const [editPatientError, setEditPatientError] = useState('');
+
   // Print preview modal state
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [printSections, setPrintSections] = useState({
@@ -623,6 +647,126 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     setNewChronic('');
   };
 
+  const isPlaceholderAllergy = (value: string) =>
+    /^aucune(\s+connue)?$/i.test(value.trim());
+  const isPlaceholderChronic = (value: string) =>
+    /^aucun(e)?(\s+connu(e)?)?$/i.test(value.trim());
+
+  const handleOpenAllergiesModal = (patient: Patient) => {
+    setEditAllergies(
+      patient.allergies.filter((item) => item.trim() && !isPlaceholderAllergy(item))
+    );
+    setEditChronicConditions(
+      patient.chronicConditions.filter(
+        (item) => item.trim() && !isPlaceholderChronic(item)
+      )
+    );
+    setAllergyInput('');
+    setChronicInput('');
+    setShowAllergiesModal(true);
+  };
+
+  const appendUniqueEntries = (
+    current: string[],
+    raw: string,
+    isPlaceholder: (v: string) => boolean
+  ): string[] => {
+    const tokens = raw
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && !isPlaceholder(s));
+    if (tokens.length === 0) return current;
+    const seen = new Set(current.map((s) => s.toLowerCase()));
+    const next = [...current];
+    for (const token of tokens) {
+      if (!seen.has(token.toLowerCase())) {
+        seen.add(token.toLowerCase());
+        next.push(token);
+      }
+    }
+    return next;
+  };
+
+  const handleAddAllergyTag = () => {
+    if (!allergyInput.trim()) return;
+    setEditAllergies((prev) =>
+      appendUniqueEntries(prev, allergyInput, isPlaceholderAllergy)
+    );
+    setAllergyInput('');
+  };
+
+  const handleAddChronicTag = () => {
+    if (!chronicInput.trim()) return;
+    setEditChronicConditions((prev) =>
+      appendUniqueEntries(prev, chronicInput, isPlaceholderChronic)
+    );
+    setChronicInput('');
+  };
+
+  const handleSaveAllergiesModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPatient) return;
+    const mergedAllergies = appendUniqueEntries(
+      editAllergies,
+      allergyInput,
+      isPlaceholderAllergy
+    );
+    const mergedChronic = appendUniqueEntries(
+      editChronicConditions,
+      chronicInput,
+      isPlaceholderChronic
+    );
+    onUpdatePatient({
+      ...selectedPatient,
+      allergies:
+        mergedAllergies.length > 0 ? mergedAllergies : ['Aucune connue'],
+      chronicConditions: mergedChronic.length > 0 ? mergedChronic : ['Aucune'],
+    });
+    setAllergyInput('');
+    setChronicInput('');
+    setShowAllergiesModal(false);
+  };
+
+  const handleOpenEditPatientModal = (patient: Patient) => {
+    setEditFullName(patient.fullName);
+    setEditBirthDate(patient.birthDate);
+    setEditGender(patient.gender);
+    setEditBloodGroup(patient.bloodGroup);
+    setEditStatus(patient.status);
+    setEditPhone(patient.phone);
+    setEditEmail(patient.email);
+    setEditAddress(patient.address);
+    setEditEmergencyName(patient.emergencyContactName);
+    setEditEmergencyPhone(patient.emergencyContactPhone);
+    setEditPatientError('');
+    setShowEditPatientModal(true);
+  };
+
+  const handleSaveEditedPatient = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPatient) return;
+    const trimmedName = editFullName.trim();
+    if (!trimmedName) {
+      setEditPatientError('Le nom et prénoms du patient est obligatoire.');
+      return;
+    }
+    onUpdatePatient({
+      ...selectedPatient,
+      fullName: trimmedName,
+      birthDate: editBirthDate || selectedPatient.birthDate,
+      gender: editGender,
+      bloodGroup: editBloodGroup,
+      status: editStatus,
+      phone: editPhone.trim() || '—',
+      email: editEmail.trim() || '—',
+      address: editAddress.trim() || '—',
+      emergencyContactName: editEmergencyName.trim() || '—',
+      emergencyContactPhone: editEmergencyPhone.trim() || '—',
+    });
+    setEditPatientError('');
+    setShowEditPatientModal(false);
+  };
+
   const selectedBmi = selectedPatient
     ? computeBmi(selectedPatient.vitals.weight, selectedPatient.vitals.height)
     : null;
@@ -823,6 +967,14 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEditPatientModal(selectedPatient)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-teal-700" />
+                    Modifier le dossier
+                  </button>
                   <button
                     type="button"
                     onClick={() => setShowPrintModal(true)}
@@ -1422,22 +1574,57 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 </div>
 
                 <div className="space-y-2 p-3.5 bg-slate-50/70 border border-slate-200 rounded-lg">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                    <Activity className="w-4 h-4 text-amber-600" />
-                    Allergies & Terrain Médical
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                      <Activity className="w-4 h-4 text-amber-600" />
+                      Allergies & Terrain Médical
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAllergiesModal(selectedPatient)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-amber-800 bg-white border border-amber-200 hover:bg-amber-50 rounded-md cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      Modifier
+                    </button>
                   </div>
-                  <p className="text-xs text-slate-700">
-                    Allergies signalées :{' '}
-                    <strong className="text-red-700">
-                      {selectedPatient.allergies.join(' · ')}
-                    </strong>
-                  </p>
-                  <p className="text-xs text-slate-700">
-                    Antécédents / Terrain :{' '}
-                    <span className="font-medium text-slate-900">
-                      {selectedPatient.chronicConditions.join(' · ')}
-                    </span>
-                  </p>
+                  {(() => {
+                    const realAllergies = selectedPatient.allergies.filter(
+                      (a) => a.trim() && !isPlaceholderAllergy(a)
+                    );
+                    const realChronics =
+                      selectedPatient.chronicConditions.filter(
+                        (c) => c.trim() && !isPlaceholderChronic(c)
+                      );
+                    return (
+                      <>
+                        <p className="text-xs text-slate-700">
+                          Allergies signalées :{' '}
+                          {realAllergies.length > 0 ? (
+                            <strong className="text-red-700">
+                              {realAllergies.join(' · ')}
+                            </strong>
+                          ) : (
+                            <span className="font-medium text-slate-500">
+                              Aucune connue
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-slate-700">
+                          Antécédents / Terrain :{' '}
+                          {realChronics.length > 0 ? (
+                            <span className="font-medium text-slate-900">
+                              {realChronics.join(' · ')}
+                            </span>
+                          ) : (
+                            <span className="font-medium text-slate-500">
+                              Aucun
+                            </span>
+                          )}
+                        </p>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1786,6 +1973,405 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                   className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
                 >
                   Créer et ouvrir le dossier
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit Full Patient Record */}
+      {showEditPatientModal && selectedPatient && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto space-y-5 shadow-xl">
+            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-200">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Edit3 className="w-4 h-4 text-teal-700" />
+                  Modifier le dossier patient
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Dossier N°{' '}
+                  <span className="font-mono font-semibold text-slate-700">
+                    {selectedPatient.id}
+                  </span>{' '}
+                  (identifiant conservé pour l’historique médical et financier)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEditPatientModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedPatient} className="space-y-4">
+              {editPatientError && (
+                <div className="px-3 py-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+                  {editPatientError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nom et Prénoms du patient *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editFullName}
+                    onChange={(e) => {
+                      setEditFullName(e.target.value);
+                      if (editPatientError) setEditPatientError('');
+                    }}
+                    placeholder="Ex: Kouamé Aya Sandrine"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Naissance
+                    </label>
+                    <input
+                      type="date"
+                      value={editBirthDate}
+                      onChange={(e) => setEditBirthDate(e.target.value)}
+                      className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Statut
+                    </label>
+                    <select
+                      value={editStatus}
+                      onChange={(e) =>
+                        setEditStatus(e.target.value as Patient['status'])
+                      }
+                      className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="Actif">Actif</option>
+                      <option value="En consultation">En consultation</option>
+                      <option value="Hospitalisé">Hospitalisé</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Sexe
+                  </label>
+                  <select
+                    value={editGender}
+                    onChange={(e) =>
+                      setEditGender(e.target.value as 'F' | 'M')
+                    }
+                    className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="F">Féminin</option>
+                    <option value="M">Masculin</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Groupe sanguin
+                  </label>
+                  <select
+                    value={editBloodGroup}
+                    onChange={(e) =>
+                      setEditBloodGroup(
+                        e.target.value as Patient['bloodGroup']
+                      )
+                    }
+                    className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg font-mono bg-white"
+                  >
+                    {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map(
+                      (bg) => (
+                        <option key={bg} value={bg}>
+                          {bg}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Téléphone
+                  </label>
+                  <input
+                    type="text"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    placeholder="+225 07 00 00 00 00"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Adresse e-mail
+                  </label>
+                  <input
+                    type="email"
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    placeholder="patient@exemple.ci"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Adresse / Quartier
+                  </label>
+                  <input
+                    type="text"
+                    value={editAddress}
+                    onChange={(e) => setEditAddress(e.target.value)}
+                    placeholder="Ex: Abidjan, Cocody"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Contact d’urgence (Nom)
+                  </label>
+                  <input
+                    type="text"
+                    value={editEmergencyName}
+                    onChange={(e) => setEditEmergencyName(e.target.value)}
+                    placeholder="Ex: Kouamé Jean (Époux)"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Téléphone d’urgence
+                  </label>
+                  <input
+                    type="text"
+                    value={editEmergencyPhone}
+                    onChange={(e) => setEditEmergencyPhone(e.target.value)}
+                    placeholder="+225 05 00 00 00 00"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                Pour modifier la couverture assurance (avec historique) ou les
+                allergies et le terrain médical, utilisez les boutons dédiés sur
+                les cartes correspondantes du dossier.
+              </p>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setShowEditPatientModal(false)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                >
+                  Enregistrer les modifications
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit Patient Allergies & Medical Background */}
+      {showAllergiesModal && selectedPatient && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-5 shadow-xl">
+            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-200">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-amber-600" />
+                  Allergies & Terrain Médical
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedPatient.fullName} ·{' '}
+                  <span className="font-mono">{selectedPatient.id}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllergiesModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAllergiesModal} className="space-y-5">
+              {/* Allergies */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-800">
+                    Allergies signalées
+                  </label>
+                  {editAllergies.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setEditAllergies([])}
+                      className="text-[11px] text-slate-500 hover:text-rose-700 cursor-pointer"
+                    >
+                      Tout effacer
+                    </button>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={allergyInput}
+                    onChange={(e) => setAllergyInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddAllergyTag();
+                      }
+                    }}
+                    placeholder="Ex: Pénicilline, Aspirine (virgule possible)"
+                    className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-amber-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddAllergyTag}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Ajouter
+                  </button>
+                </div>
+                <div className="min-h-[38px] p-2 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap gap-1.5 items-center">
+                  {editAllergies.length === 0 ? (
+                    <span className="text-[11px] text-slate-500 italic px-1">
+                      Aucune allergie connue (l’enregistrement indiquera « Aucune
+                      connue »).
+                    </span>
+                  ) : (
+                    editAllergies.map((item) => (
+                      <span
+                        key={item}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-800 bg-red-50 border border-red-200 rounded-md"
+                      >
+                        {item}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditAllergies((prev) =>
+                              prev.filter((a) => a !== item)
+                            )
+                          }
+                          className="text-red-500 hover:text-red-800 cursor-pointer"
+                          title={`Supprimer ${item}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Chronic Conditions / Terrain */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-800">
+                    Antécédents & Terrain médical
+                  </label>
+                  {editChronicConditions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setEditChronicConditions([])}
+                      className="text-[11px] text-slate-500 hover:text-rose-700 cursor-pointer"
+                    >
+                      Tout effacer
+                    </button>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={chronicInput}
+                    onChange={(e) => setChronicInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddChronicTag();
+                      }
+                    }}
+                    placeholder="Ex: HTA, Diabète type 2, Asthme (virgule possible)"
+                    className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddChronicTag}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-teal-900 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Ajouter
+                  </button>
+                </div>
+                <div className="min-h-[38px] p-2 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap gap-1.5 items-center">
+                  {editChronicConditions.length === 0 ? (
+                    <span className="text-[11px] text-slate-500 italic px-1">
+                      Aucun antécédent enregistré (l’enregistrement indiquera «
+                      Aucune »).
+                    </span>
+                  ) : (
+                    editChronicConditions.map((item) => (
+                      <span
+                        key={item}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md"
+                      >
+                        {item}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditChronicConditions((prev) =>
+                              prev.filter((c) => c !== item)
+                            )
+                          }
+                          className="text-slate-400 hover:text-slate-800 cursor-pointer"
+                          title={`Supprimer ${item}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setShowAllergiesModal(false)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                >
+                  Enregistrer
                 </button>
               </div>
             </form>
