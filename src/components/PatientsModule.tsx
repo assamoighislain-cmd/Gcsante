@@ -1,17 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BedDouble,
   CalendarPlus,
   CheckCircle2,
   ClipboardList,
   Edit3,
   FilePlus2,
+  Hash,
   HeartPulse,
   History,
   Plus,
   Printer,
   Receipt,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
@@ -30,7 +33,12 @@ import {
   VitalSigns,
 } from '../types/gcsante';
 import { generatePatientBarcode } from '../data/initialData';
-import { resolveNextPatientId } from '../utils/patientCounter';
+import {
+  computeMaxExistingPatientNumber,
+  DEFAULT_PATIENT_COUNTER_CONFIG,
+  resolveNextPatientId,
+  sanitizePatientCounterConfig,
+} from '../utils/patientCounter';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 import { printDocumentWithLayout } from '../utils/documentLayoutEngine';
 
@@ -41,6 +49,7 @@ interface PatientsModuleProps {
   practitioners: Practitioner[];
   documentHeaderConfig: DocumentHeaderConfig;
   patientCounterConfig?: PatientCounterConfig;
+  onUpdatePatientCounterConfig?: (config: PatientCounterConfig) => void;
   activeUserName: string;
   onAddPatient: (patient: Patient) => void;
   onUpdatePatient: (patient: Patient) => void;
@@ -137,7 +146,8 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
   insuranceProviders,
   practitioners,
   documentHeaderConfig,
-  patientCounterConfig,
+  patientCounterConfig = DEFAULT_PATIENT_COUNTER_CONFIG,
+  onUpdatePatientCounterConfig,
   activeUserName,
   onAddPatient,
   onUpdatePatient,
@@ -149,6 +159,116 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     () => resolveNextPatientId(patients, patientCounterConfig),
     [patients, patientCounterConfig]
   );
+  const [showCounterModal, setShowCounterModal] = useState(false);
+  const [counterPrefix, setCounterPrefix] = useState(
+    patientCounterConfig.prefix
+  );
+  const [counterYear, setCounterYear] = useState(patientCounterConfig.year);
+  const [counterNextNum, setCounterNextNum] = useState('');
+  const [counterPadLength, setCounterPadLength] = useState(
+    String(patientCounterConfig.padLength)
+  );
+  const [counterError, setCounterError] = useState<string | null>(null);
+  const [counterNotice, setCounterNotice] = useState<string | null>(null);
+
+  const draftCounterConfig = useMemo<PatientCounterConfig>(() => {
+    const parsedNum = Number(counterNextNum.trim());
+    return sanitizePatientCounterConfig({
+      prefix: counterPrefix,
+      year: counterYear,
+      nextNumber:
+        counterNextNum.trim() !== '' &&
+        Number.isFinite(parsedNum) &&
+        parsedNum >= 1
+          ? Math.floor(parsedNum)
+          : null,
+      padLength: Number(counterPadLength) || 4,
+    });
+  }, [counterPrefix, counterYear, counterNextNum, counterPadLength]);
+
+  const draftCounterPreview = useMemo(
+    () => resolveNextPatientId(patients, draftCounterConfig),
+    [patients, draftCounterConfig]
+  );
+
+  const maxExistingForDraft = useMemo(
+    () => computeMaxExistingPatientNumber(patients, draftCounterConfig),
+    [patients, draftCounterConfig]
+  );
+
+  const handleOpenCounterModal = () => {
+    setCounterPrefix(patientCounterConfig.prefix);
+    setCounterYear(patientCounterConfig.year);
+    setCounterNextNum(
+      patientCounterConfig.nextNumber !== null
+        ? String(patientCounterConfig.nextNumber)
+        : String(nextPatientCounter.nextNumber)
+    );
+    setCounterPadLength(String(patientCounterConfig.padLength));
+    setCounterError(null);
+    setShowCounterModal(true);
+  };
+
+  const handleSaveCounterConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdatePatientCounterConfig) return;
+    if (!/^\d{4}$/.test(counterYear.trim())) {
+      setCounterError('L’année doit comporter exactement 4 chiffres.');
+      return;
+    }
+    const cleanedPrefix = counterPrefix
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (!cleanedPrefix) {
+      setCounterError('Le préfixe est obligatoire (ex: PAT).');
+      return;
+    }
+    const parsedNum = Number(counterNextNum.trim());
+    if (
+      counterNextNum.trim() === '' ||
+      !Number.isFinite(parsedNum) ||
+      !Number.isInteger(parsedNum) ||
+      parsedNum < 1
+    ) {
+      setCounterError(
+        'Veuillez saisir un numéro de compteur entier supérieur ou égal à 1.'
+      );
+      return;
+    }
+    const nextConfig = sanitizePatientCounterConfig({
+      prefix: cleanedPrefix,
+      year: counterYear.trim(),
+      nextNumber: parsedNum,
+      padLength: Number(counterPadLength) || 4,
+    });
+    const preview = resolveNextPatientId(patients, nextConfig);
+    onUpdatePatientCounterConfig(nextConfig);
+    setShowCounterModal(false);
+    setCounterError(null);
+    setCounterNotice(
+      preview.hasCollision
+        ? `Compteur imposé enregistré. Le n° ${preview.requestedId} existe déjà : le prochain dossier recevra automatiquement ${preview.nextId}.`
+        : `Compteur imposé enregistré : le prochain dossier patient sera numéroté ${preview.nextId}.`
+    );
+  };
+
+  const handleResetCounterAuto = () => {
+    if (!onUpdatePatientCounterConfig) return;
+    const autoConfig = sanitizePatientCounterConfig({
+      prefix: counterPrefix,
+      year: counterYear,
+      nextNumber: null,
+      padLength: Number(counterPadLength) || 4,
+    });
+    const preview = resolveNextPatientId(patients, autoConfig);
+    onUpdatePatientCounterConfig(autoConfig);
+    setShowCounterModal(false);
+    setCounterError(null);
+    setCounterNotice(
+      `Compteur remis en mode automatique : le prochain dossier patient sera ${preview.nextId}.`
+    );
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | Patient['status']>(
     'ALL'
@@ -854,6 +974,23 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onUpdatePatientCounterConfig && (
+            <button
+              type="button"
+              onClick={handleOpenCounterModal}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                nextPatientCounter.isManual
+                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
+              title="Configurer ou imposer le prochain numéro de dossier patient"
+            >
+              <Hash className="w-3.5 h-3.5 shrink-0" />
+              <span>Compteur dossier :</span>
+              <span className="font-mono">{nextPatientCounter.nextId}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => handleOpenInsuranceManager()}
@@ -878,6 +1015,22 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
           </button>
         </div>
       </div>
+
+      {counterNotice && (
+        <div className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-4 text-xs text-emerald-950">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span className="font-medium">{counterNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCounterNotice(null)}
+            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Search & Filter Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1804,7 +1957,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                   }`}
                 >
                   {nextPatientCounter.isManual
-                    ? 'Compteur imposé · Bureau d’entrée'
+                    ? 'Compteur imposé · Dossier patient'
                     : 'Numérotation automatique'}
                 </span>
               </div>
@@ -3331,6 +3484,176 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Impose Patient Dossier Counter */}
+      {showCounterModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-5 shadow-xl">
+            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-200">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Hash className="w-4 h-4 text-teal-700" />
+                  Compteur des dossiers patients
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Imposez le prochain numéro attribué automatiquement lors de la
+                  création d’un nouveau dossier patient.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCounterModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCounterConfig} className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Préfixe
+                  </label>
+                  <input
+                    type="text"
+                    value={counterPrefix}
+                    onChange={(e) =>
+                      setCounterPrefix(
+                        e.target.value
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9]/g, '')
+                          .slice(0, 8)
+                      )
+                    }
+                    placeholder="PAT"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Année
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={counterYear}
+                    onChange={(e) =>
+                      setCounterYear(e.target.value.replace(/\D/g, '').slice(0, 4))
+                    }
+                    placeholder="2026"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="col-span-2 sm:col-span-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Chiffres (padding)
+                  </label>
+                  <select
+                    value={counterPadLength}
+                    onChange={(e) => setCounterPadLength(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="3">3 (001)</option>
+                    <option value="4">4 (0001)</option>
+                    <option value="5">5 (00001)</option>
+                    <option value="6">6 (000001)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Prochain numéro à imposer *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  required
+                  value={counterNextNum}
+                  onChange={(e) => {
+                    setCounterNextNum(e.target.value);
+                    setCounterError(null);
+                  }}
+                  placeholder={`Ex: ${maxExistingForDraft + 1}`}
+                  className="w-full px-3 py-2.5 text-sm font-mono font-semibold border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Plus grand numéro existant pour {draftCounterConfig.prefix}-
+                  {draftCounterConfig.year} :{' '}
+                  <span className="font-mono font-semibold text-slate-700">
+                    {maxExistingForDraft}
+                  </span>
+                  . Le compteur s’incrémente ensuite automatiquement à chaque
+                  nouveau dossier.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-lg border bg-slate-50 border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-slate-600">
+                    Prochain N° dossier attribué
+                  </span>
+                  <span className="text-base font-mono font-bold text-teal-800">
+                    {draftCounterPreview.nextId}
+                  </span>
+                </div>
+                {draftCounterPreview.hasCollision && (
+                  <div className="flex items-start gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Le numéro{' '}
+                      <strong className="font-mono">
+                        {draftCounterPreview.requestedId}
+                      </strong>{' '}
+                      est déjà attribué à un patient existant. Pour éviter tout
+                      doublon, le prochain dossier recevra automatiquement{' '}
+                      <strong className="font-mono">
+                        {draftCounterPreview.nextId}
+                      </strong>
+                      .
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {counterError && (
+                <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                  {counterError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={handleResetCounterAuto}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Mode automatique
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCounterModal(false)}
+                    className="px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                  >
+                    Imposer ce numéro
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

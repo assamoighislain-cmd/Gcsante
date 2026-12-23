@@ -3881,6 +3881,9 @@ export default function App() {
               practitioners={practitioners}
               documentHeaderConfig={documentHeaderConfig}
               patientCounterConfig={patientCounterConfig}
+              onUpdatePatientCounterConfig={(config) =>
+                setPatientCounterConfig(sanitizePatientCounterConfig(config))
+              }
               activeUserName={activeUser.fullName}
               onAddPatient={handleAddPatient}
               onUpdatePatient={handleUpdatePatient}
@@ -3935,10 +3938,6 @@ export default function App() {
                 patients={patients}
                 practitioners={practitioners}
                 documentHeaderConfig={documentHeaderConfig}
-                patientCounterConfig={patientCounterConfig}
-                onUpdatePatientCounterConfig={(config) =>
-                  setPatientCounterConfig(sanitizePatientCounterConfig(config))
-                }
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onCreateInvoice={handleCreateInvoice}
