@@ -224,6 +224,9 @@ const ALLOWED_STATE_COLLECTIONS = new Set<string>([
   'documentHeaderConfig',
   'patientCounterConfig',
   'hospitalServices',
+  'medicalCatalogActs',
+  'medicalActCategories',
+  'serviceDotations',
 ]);
 
 function hashSessionToken(token: string): string {

@@ -6,6 +6,7 @@ import {
   InsuranceBordereau,
   InsuranceProvider,
   MonthlyStockClosing,
+  ServiceDotation,
   StockInventory,
   StockTransfer,
 } from '../types/gcsante';
@@ -1712,3 +1713,413 @@ export function exportInsuranceBordereauPdf(
   );
 }
 
+export function exportServiceDotationPdf(
+  dotation: ServiceDotation,
+  config: DocumentHeaderConfig
+): void {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 14;
+
+  let y = renderInstitutionalHeader(doc, config, {
+    serviceSubtitle:
+      config.pharmacyCashierHeaderNote ||
+      'Pharmacie Hospitalière · Dotation aux Services',
+    documentTitle: `BON DE DOTATION N° ${dotation.id}`,
+    documentDateLabel: `Date : ${dotation.dotationDate}${
+      dotation.dotationTime ? ` ${dotation.dotationTime}` : ''
+    }`,
+    documentExtraLine:
+      dotation.status === 'Annulée' ? 'STATUT : ANNULÉE' : `Période : ${dotation.periodLabel}`,
+  });
+
+  if (dotation.status === 'Annulée') {
+    doc.setFillColor(254, 242, 242); // rose-50
+    doc.setDrawColor(252, 165, 165); // rose-300
+    doc.setLineWidth(0.3);
+    doc.roundedRect(marginX, y, pageWidth - marginX * 2, 10, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(190, 18, 60); // rose-700
+    doc.text(
+      cleanPdfText(
+        `DOTATION ANNULÉE${dotation.cancelledAt ? ` LE ${dotation.cancelledAt}` : ''}${
+          dotation.cancelledBy ? ` PAR ${dotation.cancelledBy}` : ''
+        } - QUANTITÉS RESTITUÉES AU STOCK`
+      ),
+      pageWidth / 2,
+      y + 6.4,
+      { align: 'center' }
+    );
+    y += 14;
+  }
+
+  // Metadata Box
+  const boxWidth = pageWidth - marginX * 2;
+  const halfWidth = boxWidth / 2 - 4;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(marginX, y, boxWidth, 27, 2, 2, 'FD');
+
+  const leftColX = marginX + 4;
+  const rightColX = marginX + boxWidth / 2 + 2;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('Service bénéficiaire', leftColX, y + 5.5);
+  doc.text('Dépôt source (Origine)', rightColX, y + 5.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 118, 110);
+  doc.text(
+    doc.splitTextToSize(cleanPdfText(dotation.serviceName), halfWidth)[0] || '',
+    leftColX,
+    y + 10.2
+  );
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    doc.splitTextToSize(cleanPdfText(dotation.sourceLocation), halfWidth)[0] || '',
+    rightColX,
+    y + 10.2
+  );
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('Demandeur (Service)', leftColX, y + 17);
+  doc.text('Délivré par (Pharmacie)', rightColX, y + 17);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(30, 41, 59);
+  doc.text(
+    doc.splitTextToSize(cleanPdfText(dotation.requestedBy || '-'), halfWidth)[0] || '-',
+    leftColX,
+    y + 21.5
+  );
+  doc.text(
+    doc.splitTextToSize(cleanPdfText(dotation.deliveredBy), halfWidth)[0] || '',
+    rightColX,
+    y + 21.5
+  );
+
+  y += 33;
+
+  const tableRows = dotation.items.map((item, idx) => [
+    String(idx + 1),
+    `${cleanPdfText(item.medicationName)}\n${cleanPdfText(item.dci)} · ${cleanPdfText(item.formDosage)}`,
+    `${cleanPdfText(item.batchNumber)}\nExp. ${cleanPdfText(item.expiryDate)}`,
+    String(item.quantity),
+    formatPdfCFA(item.purchasePrice || 0),
+    formatPdfCFA(item.quantity * (item.purchasePrice || 0)),
+  ]);
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: marginX, right: marginX },
+    head: [
+      ['#', 'Médicament & DCI', 'Lot & Péremption', 'Qté', 'P.U. Achat', 'Total'],
+    ],
+    body: tableRows,
+    foot: [
+      [
+        '',
+        cleanPdfText(
+          `Total dotation (${dotation.items.length} médicament${
+            dotation.items.length > 1 ? 's' : ''
+          })`
+        ),
+        '',
+        String(dotation.totalQuantity),
+        '',
+        formatPdfCFA(dotation.totalPurchaseValue),
+      ],
+    ],
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8.2,
+      cellPadding: 3,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.25,
+      valign: 'middle',
+    },
+    headStyles: {
+      fillColor: [15, 23, 42],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 8,
+    },
+    footStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+      fontSize: 8.4,
+    },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 9 },
+      1: { cellWidth: 68 },
+      2: { cellWidth: 34 },
+      3: { halign: 'right', cellWidth: 16, fontStyle: 'bold' },
+      4: { halign: 'right', cellWidth: 27 },
+      5: { halign: 'right', cellWidth: 28, fontStyle: 'bold' },
+    },
+  });
+
+  let finalY =
+    (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable
+      ?.finalY || y + 40;
+
+  if (dotation.notes) {
+    finalY += 6;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Observations :', marginX, finalY);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(30, 41, 59);
+    const noteLines = doc.splitTextToSize(
+      cleanPdfText(dotation.notes),
+      boxWidth - 26
+    );
+    doc.text(noteLines, marginX + 24, finalY);
+    finalY += noteLines.length * 4;
+  }
+
+  renderSignaturesAndFooter(doc, config, finalY, [
+    {
+      title: 'Visa Pharmacie (Délivrant)',
+      subtitle: dotation.deliveredBy || 'Signature & Cachet',
+    },
+    {
+      title: `Visa Service (${dotation.serviceName})`,
+      subtitle: dotation.requestedBy || 'Responsable / Major',
+    },
+    {
+      title: 'Direction / Gérance',
+      subtitle: 'Contrôle & Archivage',
+    },
+  ]);
+
+  doc.save(`Bon_Dotation_${sanitizeFileName(dotation.id)}.pdf`);
+}
+
+export interface ServiceDotationSummaryServiceRow {
+  serviceName: string;
+  dotationCount: number;
+  totalUnits: number;
+  totalPurchaseValue: number;
+  totalSaleValue: number;
+  lastDate: string;
+}
+
+export interface ServiceDotationSummaryMedicationRow {
+  codeCip: string;
+  medicationName: string;
+  formDosage: string;
+  totalUnits: number;
+  totalPurchaseValue: number;
+  servicesLabel: string;
+}
+
+export function exportServiceDotationsSummaryPdf(
+  params: {
+    mode: 'bons' | 'services' | 'medicaments';
+    periodLabel: string;
+    serviceFilterLabel: string;
+    depotFilterLabel: string;
+    totalBons: number;
+    totalUnits: number;
+    totalPurchaseValue: number;
+    totalSaleValue: number;
+    bons: ServiceDotation[];
+    byService: ServiceDotationSummaryServiceRow[];
+    byMedication: ServiceDotationSummaryMedicationRow[];
+  },
+  config: DocumentHeaderConfig
+): void {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+  const marginX = 14;
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  const titleByMode =
+    params.mode === 'services'
+      ? 'SYNTHÈSE DOTATIONS PAR SERVICE'
+      : params.mode === 'medicaments'
+      ? 'SYNTHÈSE DOTATIONS PAR MÉDICAMENT'
+      : 'JOURNAL DES DOTATIONS SERVICES';
+
+  let y = renderInstitutionalHeader(doc, config, {
+    serviceSubtitle:
+      config.pharmacyCashierHeaderNote ||
+      'Pharmacie Hospitalière · Suivi des Dotations Services',
+    documentTitle: titleByMode,
+    documentDateLabel: `Période : ${params.periodLabel}`,
+    documentExtraLine: `Service : ${params.serviceFilterLabel} · Dépôt : ${params.depotFilterLabel}`,
+  });
+
+  // KPI strip
+  const boxWidth = pageWidth - marginX * 2;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(marginX, y, boxWidth, 16, 2, 2, 'FD');
+
+  const kpis = [
+    { label: 'Bons validés', value: String(params.totalBons) },
+    { label: 'Unités dotées', value: String(params.totalUnits) },
+    { label: 'Valeur achat', value: formatPdfCFA(params.totalPurchaseValue) },
+    { label: 'Valeur vente', value: formatPdfCFA(params.totalSaleValue) },
+  ];
+  const colW = boxWidth / kpis.length;
+  kpis.forEach((k, idx) => {
+    const cx = marginX + colW * idx + 4;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(cleanPdfText(k.label), cx, y + 5.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(cleanPdfText(k.value), cx, y + 11.5);
+  });
+
+  y += 22;
+
+  if (params.mode === 'services') {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX },
+      head: [
+        [
+          'Service',
+          'Nb Bons',
+          'Unités',
+          'Dernière date',
+          'Valeur Achat',
+          'Valeur Vente',
+        ],
+      ],
+      body: params.byService.map((row) => [
+        cleanPdfText(row.serviceName),
+        String(row.dotationCount),
+        String(row.totalUnits),
+        cleanPdfText(row.lastDate),
+        formatPdfCFA(row.totalPurchaseValue),
+        formatPdfCFA(row.totalSaleValue),
+      ]),
+      foot: [
+        [
+          'TOTAL GÉNÉRAL',
+          String(params.totalBons),
+          String(params.totalUnits),
+          '',
+          formatPdfCFA(params.totalPurchaseValue),
+          formatPdfCFA(params.totalSaleValue),
+        ],
+      ],
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 8, cellPadding: 2.8, textColor: [30, 41, 59] },
+      headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
+      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+      columnStyles: {
+        1: { halign: 'right' },
+        2: { halign: 'right', fontStyle: 'bold' },
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+      },
+    });
+  } else if (params.mode === 'medicaments') {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX },
+      head: [
+        ['Code / Médicament', 'Services bénéficiaires', 'Unités', 'Valeur Achat'],
+      ],
+      body: params.byMedication.map((row) => [
+        cleanPdfText(`${row.medicationName} (${row.formDosage})\n${row.codeCip}`),
+        cleanPdfText(row.servicesLabel),
+        String(row.totalUnits),
+        formatPdfCFA(row.totalPurchaseValue),
+      ]),
+      foot: [
+        [
+          `TOTAL (${params.byMedication.length} références)`,
+          '',
+          String(params.totalUnits),
+          formatPdfCFA(params.totalPurchaseValue),
+        ],
+      ],
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 8, cellPadding: 2.8, textColor: [30, 41, 59] },
+      headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
+      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+      columnStyles: {
+        2: { halign: 'right', fontStyle: 'bold' },
+        3: { halign: 'right' },
+      },
+    });
+  } else {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX },
+      head: [['N° Bon', 'Date', 'Service', 'Dépôt', 'Statut', 'Qté', 'Valeur Achat']],
+      body: params.bons.map((d) => [
+        cleanPdfText(d.id),
+        cleanPdfText(d.dotationDate),
+        cleanPdfText(d.serviceName),
+        cleanPdfText(d.sourceLocation),
+        cleanPdfText(d.status),
+        String(d.totalQuantity),
+        formatPdfCFA(d.totalPurchaseValue),
+      ]),
+      foot: [
+        [
+          'TOTAL (Validées)',
+          '',
+          '',
+          '',
+          `${params.totalBons} bon(s)`,
+          String(params.totalUnits),
+          formatPdfCFA(params.totalPurchaseValue),
+        ],
+      ],
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 7.8, cellPadding: 2.5, textColor: [30, 41, 59] },
+      headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
+      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+      columnStyles: {
+        5: { halign: 'right', fontStyle: 'bold' },
+        6: { halign: 'right' },
+      },
+    });
+  }
+
+  const finalY =
+    (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable
+      ?.finalY || y + 40;
+
+  renderSignaturesAndFooter(doc, config, finalY, [
+    { title: 'Responsable Pharmacie', subtitle: 'Vérification & Signature' },
+    { title: 'Direction / Gérance', subtitle: 'Visa & Archivage' },
+  ]);
+
+  doc.save(
+    `Dotations_Services_${sanitizeFileName(params.mode)}_${sanitizeFileName(
+      params.periodLabel
+    )}.pdf`
+  );
+}

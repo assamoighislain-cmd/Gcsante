@@ -358,6 +358,15 @@ export const INITIAL_PRACTITIONERS: Practitioner[] = [
 
 export const PRACTITIONERS: Practitioner[] = INITIAL_PRACTITIONERS;
 
+export const INITIAL_MEDICAL_ACT_CATEGORIES: string[] = [
+  'Consultation',
+  'Laboratoire',
+  'Imagerie',
+  'Hospitalisation',
+  'Soins',
+  'Pharmacie',
+];
+
 export const MEDICAL_CATALOG_ACTS: MedicalCatalogAct[] = [
   { code: 'CONS-GEN', label: 'Consultation Médecine Générale', category: 'Consultation', defaultPrice: 10000 },
   { code: 'CONS-SPE', label: 'Consultation Spécialisée (Cardio / Pédiatrie / Gynéco)', category: 'Consultation', defaultPrice: 15000 },

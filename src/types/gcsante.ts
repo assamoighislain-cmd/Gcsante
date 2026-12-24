@@ -7,6 +7,7 @@ export type NavigationTab =
   | 'pharmacy'
   | 'messaging'
   | 'doctors'
+  | 'services'
   | 'users'
   | 'settings';
 
@@ -18,13 +19,14 @@ export type UserPole = 'admin' | 'gerant' | 'bureau_entree' | 'pharmacie';
 
 export type UserService = 'all' | 'facturation' | 'caisse' | 'stock';
 
-export type BureauEntreeSubTab = 'facturation' | 'caisse';
+export type BureauEntreeSubTab = 'facturation' | 'caisse' | 'actes';
 
 export type PharmacySubTab =
   | 'facturation'
   | 'caisse'
   | 'bon_reception'
   | 'mouvement_stock'
+  | 'dotations_services'
   | 'inventaire_stock'
   | 'cloture_mensuelle'
   | 'journal_mouvements'
@@ -252,17 +254,19 @@ export interface Appointment {
   fee: number;
 }
 
+export type MedicalActCategory = string;
+
 export interface MedicalCatalogAct {
   code: string;
   label: string;
-  category: 'Consultation' | 'Laboratoire' | 'Imagerie' | 'Hospitalisation' | 'Soins' | 'Pharmacie';
+  category: MedicalActCategory;
   defaultPrice: number;
 }
 
 export interface InvoiceItem {
   code: string;
   label: string;
-  category: 'Consultation' | 'Laboratoire' | 'Imagerie' | 'Hospitalisation' | 'Soins' | 'Pharmacie';
+  category: MedicalActCategory;
   quantity: number;
   unitPrice: number;
 }
@@ -425,6 +429,41 @@ export interface StockTransfer {
   totalQuantity: number;
   totalPurchaseValue: number;
   status: 'Validé & Transféré';
+}
+
+export interface ServiceDotationItem {
+  sourceMedicationId: string;
+  catalogId?: string;
+  codeCip: string;
+  medicationName: string;
+  dci: string;
+  formDosage: string;
+  category: MedicationCategory;
+  batchNumber: string;
+  expiryDate: string; // YYYY-MM-DD
+  quantity: number;
+  unitPrice: number;
+  purchasePrice: number;
+}
+
+export interface ServiceDotation {
+  id: string;
+  dotationDate: string; // YYYY-MM-DD
+  dotationTime?: string; // HH:mm
+  periodLabel: string; // YYYY-MM
+  serviceId: string;
+  serviceName: string;
+  sourceLocation: string;
+  requestedBy?: string;
+  deliveredBy: string;
+  notes?: string;
+  items: ServiceDotationItem[];
+  totalQuantity: number;
+  totalPurchaseValue: number;
+  totalSaleValue: number;
+  status: 'Validée' | 'Annulée';
+  cancelledAt?: string;
+  cancelledBy?: string;
 }
 
 export interface InventoryCountItem {

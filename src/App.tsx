@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BedDouble,
+  Building2,
   Calendar,
   ChevronDown,
   ChevronRight,
@@ -36,6 +37,7 @@ import {
   Invoice,
   ManagedUserAccount,
   ManualStockMovement,
+  MedicalCatalogAct,
   MedicationBatch,
   MedicationCatalogItem,
   MonthlyActivityStat,
@@ -51,6 +53,7 @@ import {
   PractitionerThread,
   Receipt,
   SecureMessage,
+  ServiceDotation,
   StockInventory,
   StockTransfer,
   StorageLocation,
@@ -77,10 +80,13 @@ import {
   INITIAL_STOCK_INVENTORIES,
   INITIAL_STOCK_TRANSFERS,
   INITIAL_STORAGE_LOCATIONS,
+  INITIAL_MEDICAL_ACT_CATEGORIES,
   INITIAL_THREADS,
+  MEDICAL_CATALOG_ACTS,
   getPatientBarcode,
 } from './data/initialData';
 import { LoginPage } from './components/LoginPage';
+import { HospitalServicesModal } from './components/HospitalServicesModal';
 import { DashboardModule } from './components/DashboardModule';
 import { PatientsModule } from './components/PatientsModule';
 import { AdmissionsModule } from './components/AdmissionsModule';
@@ -173,6 +179,12 @@ const NAV_ITEMS: {
     icon: Stethoscope,
   },
   {
+    id: 'services',
+    label: 'Service',
+    breadcrumb: 'Gestion des Services Médicaux',
+    icon: Building2,
+  },
+  {
     id: 'users',
     label: 'Utilisateurs & Accès',
     breadcrumb: 'Administration · Gestion des Comptes & Services',
@@ -201,6 +213,11 @@ const BUREAU_ENTREE_SUB_ITEMS: {
     label: 'Caisse',
     breadcrumb: 'Service Caisse Bureau d’entrée & Reçus',
   },
+  {
+    id: 'actes',
+    label: 'Gérer les actes',
+    breadcrumb: 'Catalogue & Tarifs des Actes Médicaux',
+  },
 ];
 
 const PHARMACY_SUB_ITEMS: {
@@ -227,6 +244,11 @@ const PHARMACY_SUB_ITEMS: {
     id: 'mouvement_stock',
     label: 'Mouvement dépôts',
     breadcrumb: 'Mouvement Dépôt vers Dépôt (Multi-Médicaments)',
+  },
+  {
+    id: 'dotations_services',
+    label: 'Dotations services',
+    breadcrumb: 'Dotations Médicaments par Service & Période',
   },
   {
     id: 'inventaire_stock',
@@ -691,6 +713,21 @@ export default function App() {
     return INITIAL_STOCK_TRANSFERS;
   });
 
+  const [serviceDotations, setServiceDotations] = useState<ServiceDotation[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsedDot = JSON.parse(saved).serviceDotations;
+          if (Array.isArray(parsedDot)) return parsedDot;
+        }
+      } catch {
+        // ignore
+      }
+      return [];
+    }
+  );
+
   const [stockInventories, setStockInventories] = useState<StockInventory[]>(
     () => {
       try {
@@ -958,6 +995,36 @@ export default function App() {
     }
   );
 
+  const [medicalCatalogActs, setMedicalCatalogActs] = useState<
+    MedicalCatalogAct[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved).medicalCatalogActs;
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return MEDICAL_CATALOG_ACTS;
+  });
+
+  const [medicalActCategories, setMedicalActCategories] = useState<string[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved).medicalActCategories;
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+      return INITIAL_MEDICAL_ACT_CATEGORIES;
+    }
+  );
+
   const clientIdRef = useRef<string>(
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
@@ -1001,6 +1068,7 @@ export default function App() {
     pharmacySuppliers,
     goodsReceipts,
     stockTransfers,
+    serviceDotations,
     stockInventories,
     monthlyStockClosings,
     manualStockMovements,
@@ -1014,6 +1082,8 @@ export default function App() {
     documentHeaderConfig,
     patientCounterConfig,
     hospitalServices,
+    medicalCatalogActs,
+    medicalActCategories,
   });
 
   const latestStateMapRef = useRef<Record<string, unknown>>(
@@ -1118,6 +1188,7 @@ export default function App() {
     applyArray<PharmacySupplier>('pharmacySuppliers', setPharmacySuppliers);
     applyArray<GoodsReceipt>('goodsReceipts', setGoodsReceipts);
     applyArray<StockTransfer>('stockTransfers', setStockTransfers);
+    applyArray<ServiceDotation>('serviceDotations', setServiceDotations);
     applyArray<StockInventory>('stockInventories', setStockInventories);
     applyArray<MonthlyStockClosing>(
       'monthlyStockClosings',
@@ -1169,6 +1240,8 @@ export default function App() {
       }
     }
     applyArray<HospitalService>('hospitalServices', setHospitalServices);
+    applyArray<MedicalCatalogAct>('medicalCatalogActs', setMedicalCatalogActs);
+    applyArray<string>('medicalActCategories', setMedicalActCategories);
 
     return appliedKeys;
   };
@@ -1608,6 +1681,7 @@ export default function App() {
       pharmacySuppliers,
       goodsReceipts,
       stockTransfers,
+      serviceDotations,
       stockInventories,
       monthlyStockClosings,
       manualStockMovements,
@@ -1621,6 +1695,8 @@ export default function App() {
       documentHeaderConfig,
       patientCounterConfig,
       hospitalServices,
+      medicalCatalogActs,
+      medicalActCategories,
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateMap));
@@ -1677,7 +1753,7 @@ export default function App() {
       void flushRemoteSync();
     }, 250);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession, isOfflineSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig, hospitalServices]);
+  }, [authSession, isOfflineSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, serviceDotations, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig, hospitalServices, medicalCatalogActs, medicalActCategories]);
 
   // Real-time Server-Sent Events (SSE) stream + same-browser multi-tab storage sync
   useEffect(() => {
@@ -1954,6 +2030,7 @@ export default function App() {
           'pharmacy',
           'messaging',
           'doctors',
+          'services',
           'users',
           'settings',
         ]
@@ -1967,6 +2044,7 @@ export default function App() {
           'pharmacy',
           'messaging',
           'doctors',
+          'services',
           'settings',
         ]
       : activeUser.userRole === 'pgp'
@@ -1981,9 +2059,11 @@ export default function App() {
     if (activeUser.userRole === 'admin' || activeUser.userRole === 'gerant') {
       return true;
     }
-    return activeUser.pole === 'bureau_entree'
-      ? sub.id === activeUser.service
-      : false;
+    if (activeUser.pole !== 'bureau_entree') return false;
+    if (activeUser.service === 'caisse') {
+      return sub.id === 'caisse';
+    }
+    return sub.id === 'facturation' || sub.id === 'actes';
   });
 
   const allowedPharmacySubItems = PHARMACY_SUB_ITEMS.filter((sub) => {
@@ -1999,6 +2079,7 @@ export default function App() {
     }
     return (
       sub.id === 'facturation' ||
+      sub.id === 'dotations_services' ||
       sub.id === 'journal_mouvements' ||
       sub.id === 'synthese_ventes' ||
       sub.id === 'etat_stock' ||
@@ -2023,10 +2104,14 @@ export default function App() {
       );
     }
     if (activeUser.pole === 'bureau_entree') {
-      const targetSub: BureauEntreeSubTab =
-        activeUser.service === 'caisse' ? 'caisse' : 'facturation';
-      if (bureauEntreeSubTab !== targetSub) {
-        setBureauEntreeSubTab(targetSub);
+      const allowedSubIds = allowedBureauEntreeSubItems.map((s) => s.id);
+      if (
+        allowedSubIds.length > 0 &&
+        !allowedSubIds.includes(bureauEntreeSubTab)
+      ) {
+        setBureauEntreeSubTab(
+          activeUser.service === 'caisse' ? 'caisse' : 'facturation'
+        );
       }
     } else if (activeUser.pole === 'pharmacie') {
       const allowedSubIds = allowedPharmacySubItems.map((s) => s.id);
@@ -2152,6 +2237,13 @@ export default function App() {
     if (!allowedNavIds.includes(tab)) return;
     setPreselectedPatientId(patientId);
     handleNavigate(tab);
+    if (
+      tab === 'billing_cashier' &&
+      !(activeUser.pole === 'bureau_entree' && activeUser.service === 'caisse')
+    ) {
+      setBureauEntreeSubTab('facturation');
+      setBureauEntreeMenuOpen(true);
+    }
   };
 
   const handleOpenCashierForPatient = (
@@ -2221,7 +2313,72 @@ export default function App() {
           p.department === previousName ? { ...p, department: updated.name } : p
         )
       );
+      setServiceDotations((prev) =>
+        prev.map((d) =>
+          d.serviceId === updated.id ? { ...d, serviceName: updated.name } : d
+        )
+      );
     }
+  };
+
+  const handleDeleteHospitalService = (serviceId: string) => {
+    setHospitalServices((prev) => prev.filter((s) => s.id !== serviceId));
+  };
+
+  // Medical Catalog Act Handlers (Bureau d'entrée)
+  const handleAddMedicalCatalogAct = (act: MedicalCatalogAct) => {
+    setMedicalCatalogActs((prev) => {
+      if (prev.some((a) => a.code.toUpperCase() === act.code.toUpperCase())) {
+        return prev;
+      }
+      return [...prev, act];
+    });
+  };
+
+  const handleUpdateMedicalCatalogAct = (
+    updated: MedicalCatalogAct,
+    previousCode: string
+  ) => {
+    setMedicalCatalogActs((prev) =>
+      prev.map((a) => (a.code === previousCode ? updated : a))
+    );
+  };
+
+  // Medical Act Category Handlers (Bureau d'entrée)
+  const handleAddMedicalActCategory = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setMedicalActCategories((prev) => {
+      if (prev.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+        return prev;
+      }
+      return [...prev, trimmed];
+    });
+  };
+
+  const handleRenameMedicalActCategory = (oldName: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed || oldName === trimmed) return;
+    setMedicalActCategories((prev) => {
+      if (
+        prev.some(
+          (c) =>
+            c !== oldName && c.toLowerCase() === trimmed.toLowerCase()
+        )
+      ) {
+        return prev;
+      }
+      return prev.map((c) => (c === oldName ? trimmed : c));
+    });
+    setMedicalCatalogActs((prev) =>
+      prev.map((a) =>
+        a.category === oldName ? { ...a, category: trimmed } : a
+      )
+    );
+  };
+
+  const handleDeleteMedicalActCategory = (name: string) => {
+    setMedicalActCategories((prev) => prev.filter((c) => c !== name));
   };
 
   // Insurance Provider Handlers
@@ -2966,6 +3123,74 @@ export default function App() {
     });
   };
 
+  const handleCreateServiceDotation = (dotation: ServiceDotation) => {
+    setServiceDotations((prev) => [dotation, ...prev]);
+
+    setMedications((prev) => {
+      const decrements = new Map<string, number>();
+      for (const item of dotation.items) {
+        decrements.set(
+          item.sourceMedicationId,
+          (decrements.get(item.sourceMedicationId) || 0) + item.quantity
+        );
+      }
+      return prev.map((m) => {
+        const qty = decrements.get(m.id);
+        if (!qty) return m;
+        return {
+          ...m,
+          stockQuantity: Math.max(0, m.stockQuantity - qty),
+        };
+      });
+    });
+  };
+
+  const handleCancelServiceDotation = (
+    dotationId: string,
+    cancelledBy: string
+  ) => {
+    const target = serviceDotations.find((d) => d.id === dotationId);
+    if (!target || target.status === 'Annulée') return;
+
+    const now = new Date();
+    const cancelledAt = `${now.getFullYear()}-${String(
+      now.getMonth() + 1
+    ).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(
+      now.getHours()
+    ).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+    setServiceDotations((prev) =>
+      prev.map((d) =>
+        d.id === dotationId
+          ? {
+              ...d,
+              status: 'Annulée',
+              cancelledAt,
+              cancelledBy,
+            }
+          : d
+      )
+    );
+
+    setMedications((prev) => {
+      const restores = new Map<string, number>();
+      for (const item of target.items) {
+        restores.set(
+          item.sourceMedicationId,
+          (restores.get(item.sourceMedicationId) || 0) + item.quantity
+        );
+      }
+      return prev.map((m) => {
+        const qty = restores.get(m.id);
+        if (!qty) return m;
+        return {
+          ...m,
+          stockQuantity: m.stockQuantity + qty,
+        };
+      });
+    });
+  };
+
   const handleCreateStockInventory = (inventory: StockInventory) => {
     setStockInventories((prev) => [inventory, ...prev]);
 
@@ -3242,6 +3467,7 @@ export default function App() {
     setPharmacySuppliers(INITIAL_PHARMACY_SUPPLIERS);
     setGoodsReceipts(INITIAL_GOODS_RECEIPTS);
     setStockTransfers(INITIAL_STOCK_TRANSFERS);
+    setServiceDotations([]);
     setStockInventories(INITIAL_STOCK_INVENTORIES);
     setMonthlyStockClosings(INITIAL_MONTHLY_STOCK_CLOSINGS);
     setManualStockMovements([]);
@@ -3255,6 +3481,8 @@ export default function App() {
     setDocumentHeaderConfig(INITIAL_DOCUMENT_HEADER_CONFIG);
     setPatientCounterConfig({ ...DEFAULT_PATIENT_COUNTER_CONFIG });
     setHospitalServices(INITIAL_HOSPITAL_SERVICES);
+    setMedicalCatalogActs(MEDICAL_CATALOG_ACTS);
+    setMedicalActCategories(INITIAL_MEDICAL_ACT_CATEGORIES);
     clearOfflineDirtyKeys();
     setOfflinePendingCount(0);
   };
@@ -3905,6 +4133,7 @@ export default function App() {
                 hospitalServices={hospitalServices}
                 onAddHospitalService={handleAddHospitalService}
                 onUpdateHospitalService={handleUpdateHospitalService}
+                onDeleteHospitalService={handleDeleteHospitalService}
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onAddAdmission={handleAddAdmission}
@@ -3938,6 +4167,13 @@ export default function App() {
                 patients={patients}
                 practitioners={practitioners}
                 documentHeaderConfig={documentHeaderConfig}
+                medicalCatalogActs={medicalCatalogActs}
+                medicalActCategories={medicalActCategories}
+                onAddMedicalCatalogAct={handleAddMedicalCatalogAct}
+                onUpdateMedicalCatalogAct={handleUpdateMedicalCatalogAct}
+                onAddMedicalActCategory={handleAddMedicalActCategory}
+                onRenameMedicalActCategory={handleRenameMedicalActCategory}
+                onDeleteMedicalActCategory={handleDeleteMedicalActCategory}
                 preselectedPatientId={preselectedPatientId}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onCreateInvoice={handleCreateInvoice}
@@ -3960,6 +4196,7 @@ export default function App() {
               pharmacySuppliers={pharmacySuppliers}
               goodsReceipts={goodsReceipts}
               stockTransfers={stockTransfers}
+              serviceDotations={serviceDotations}
               stockInventories={stockInventories}
               monthlyStockClosings={monthlyStockClosings}
               manualStockMovements={manualStockMovements}
@@ -3970,6 +4207,7 @@ export default function App() {
               dispensations={dispensations}
               patients={patients}
               practitioners={practitioners}
+              hospitalServices={hospitalServices}
               onSaveDraftPharmacyInvoice={handleSaveDraftPharmacyInvoice}
               onEmitPharmacyInvoice={handleEmitPharmacyInvoice}
               onValidatePharmacyInvoice={handleValidatePharmacyInvoice}
@@ -3989,6 +4227,8 @@ export default function App() {
               onAddPharmacySupplier={handleAddPharmacySupplier}
               onCreateGoodsReceipt={handleCreateGoodsReceipt}
               onCreateStockTransfer={handleCreateStockTransfer}
+              onCreateServiceDotation={handleCreateServiceDotation}
+              onCancelServiceDotation={handleCancelServiceDotation}
               onCreateStockInventory={handleCreateStockInventory}
               onCloseMonthlyStock={handleCloseMonthlyStock}
               onImportStockExcel={handleImportStockExcel}
@@ -4014,6 +4254,41 @@ export default function App() {
               onAddPractitioner={handleAddPractitioner}
               onUpdatePractitioner={handleUpdatePractitioner}
             />
+          )}
+
+          {activeTab === 'services' && allowedNavIds.includes('services') && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-slate-200">
+                <div>
+                  <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
+                    Organisation clinique · Services Médicaux
+                  </span>
+                  <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
+                    Gestion des Services
+                  </h1>
+                  <p className="text-sm text-slate-600 mt-1">
+                    Créez, modifiez, désactivez ou supprimez les services du
+                    centre. Les changements sont synchronisés en temps réel dans
+                    les admissions et les fiches praticiens.
+                  </p>
+                </div>
+                <div className="px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs text-slate-700 font-medium whitespace-nowrap shrink-0">
+                  {hospitalServices.length} service(s) enregistré(s)
+                </div>
+              </div>
+
+              <HospitalServicesModal
+                open
+                variant="inline"
+                onClose={() => undefined}
+                services={hospitalServices}
+                practitioners={practitioners}
+                admissions={admissions}
+                onAddService={handleAddHospitalService}
+                onUpdateService={handleUpdateHospitalService}
+                onDeleteService={handleDeleteHospitalService}
+              />
+            </div>
           )}
 
           {activeTab === 'users' && isAdmin && (

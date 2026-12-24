@@ -38,6 +38,7 @@ import {
   DispensationRecord,
   DocumentHeaderConfig,
   GoodsReceipt,
+  HospitalService,
   InsuranceBordereau,
   InsuranceBordereauPayment,
   InsuranceProvider,
@@ -54,6 +55,7 @@ import {
   PharmacySubTab,
   PharmacySupplier,
   Practitioner,
+  ServiceDotation,
   StockInventory,
   StockTransfer,
   StorageLocation,
@@ -77,6 +79,7 @@ import { PharmacyStockExcelImportModal } from './PharmacyStockExcelImportModal';
 import { PharmacyPatientBarcodeModal } from './PharmacyPatientBarcodeModal';
 import { PharmacyPriceTypesView } from './PharmacyPriceTypesView';
 import { PharmacyInsuranceBordereauView } from './PharmacyInsuranceBordereauView';
+import { PharmacyServiceDotationsView } from './PharmacyServiceDotationsView';
 import { StockExcelImportPayload } from '../utils/pharmacyExcelImport';
 import {
   printThermalTicket80mm,
@@ -97,6 +100,7 @@ interface PharmacyModuleProps {
   pharmacySuppliers: PharmacySupplier[];
   goodsReceipts: GoodsReceipt[];
   stockTransfers: StockTransfer[];
+  serviceDotations: ServiceDotation[];
   stockInventories: StockInventory[];
   monthlyStockClosings: MonthlyStockClosing[];
   manualStockMovements: ManualStockMovement[];
@@ -107,6 +111,7 @@ interface PharmacyModuleProps {
   dispensations: DispensationRecord[];
   patients: Patient[];
   practitioners: Practitioner[];
+  hospitalServices: HospitalService[];
   onSaveDraftPharmacyInvoice: (invoice: PharmacyInvoice) => void;
   onEmitPharmacyInvoice: (invoice: PharmacyInvoice) => void;
   onValidatePharmacyInvoice: (invoiceId: string, validatedBy: string) => void;
@@ -145,6 +150,8 @@ interface PharmacyModuleProps {
     supplierPriceUpdates: SupplierPriceSyncPayload[]
   ) => void;
   onCreateStockTransfer: (transfer: StockTransfer) => void;
+  onCreateServiceDotation: (dotation: ServiceDotation) => void;
+  onCancelServiceDotation: (dotationId: string, cancelledBy: string) => void;
   onCreateStockInventory: (inventory: StockInventory) => void;
   onCloseMonthlyStock: (closing: MonthlyStockClosing) => void;
   onImportStockExcel: (payload: StockExcelImportPayload) => void;
@@ -164,6 +171,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   pharmacySuppliers,
   goodsReceipts,
   stockTransfers,
+  serviceDotations,
   stockInventories,
   monthlyStockClosings,
   manualStockMovements,
@@ -174,6 +182,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   dispensations,
   patients,
   practitioners,
+  hospitalServices,
   onSaveDraftPharmacyInvoice,
   onEmitPharmacyInvoice,
   onValidatePharmacyInvoice,
@@ -191,6 +200,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   onAddPharmacySupplier,
   onCreateGoodsReceipt,
   onCreateStockTransfer,
+  onCreateServiceDotation,
+  onCancelServiceDotation,
   onCreateStockInventory,
   onCloseMonthlyStock,
   onImportStockExcel,
@@ -1953,6 +1964,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
             {activeSubTab === 'caisse' && 'Caisse Pharmacie'}
             {activeSubTab === 'bon_reception' && 'Bons de réception'}
             {activeSubTab === 'mouvement_stock' && 'Mouvements inter-dépôts'}
+            {activeSubTab === 'dotations_services' && 'Dotations services'}
             {activeSubTab === 'inventaire_stock' && 'Inventaire du stock'}
             {activeSubTab === 'cloture_mensuelle' && 'Clôture mensuelle'}
             {activeSubTab === 'journal_mouvements' && 'Journal des mouvements'}
@@ -4470,6 +4482,23 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       )}
 
       {/* ==========================================================================
+          SOUS-MENU : DOTATIONS DES SERVICES (Allocation Médicaments & Suivi Période)
+          ========================================================================== */}
+      {activeSubTab === 'dotations_services' && (
+        <PharmacyServiceDotationsView
+          activeUser={activeUser}
+          documentHeaderConfig={documentHeaderConfig}
+          hospitalServices={hospitalServices}
+          practitioners={practitioners}
+          medications={medications}
+          visibleStorageLocations={visibleStorageLocations}
+          serviceDotations={serviceDotations}
+          onCreateServiceDotation={onCreateServiceDotation}
+          onCancelServiceDotation={onCancelServiceDotation}
+        />
+      )}
+
+      {/* ==========================================================================
           SOUS-MENU : INVENTAIRE DU STOCK (Comptage Physique, Écarts & PV PDF)
           ========================================================================== */}
       {activeSubTab === 'inventaire_stock' && (
@@ -4514,6 +4543,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
           visibleStorageLocations={visibleStorageLocations}
           goodsReceipts={goodsReceipts}
           stockTransfers={stockTransfers}
+          serviceDotations={serviceDotations}
           dispensations={dispensations}
           stockInventories={stockInventories}
           monthlyStockClosings={monthlyStockClosings}

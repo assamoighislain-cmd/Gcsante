@@ -18,6 +18,7 @@ import {
   ManualStockMovement,
   MedicationBatch,
   MonthlyStockClosing,
+  ServiceDotation,
   StockInventory,
   StockTransfer,
   StorageLocation,
@@ -31,6 +32,7 @@ interface PharmacyMovementJournalViewProps {
   visibleStorageLocations: StorageLocation[];
   goodsReceipts: GoodsReceipt[];
   stockTransfers: StockTransfer[];
+  serviceDotations: ServiceDotation[];
   dispensations: DispensationRecord[];
   stockInventories: StockInventory[];
   monthlyStockClosings: MonthlyStockClosing[];
@@ -42,6 +44,7 @@ type MovementCategoryKey =
   | 'RECEPTION'
   | 'TRANSFER_IN'
   | 'TRANSFER_OUT'
+  | 'DOTATION'
   | 'SALE'
   | 'INVENTORY'
   | 'LOSS'
@@ -80,6 +83,7 @@ const MOVEMENT_TYPE_OPTIONS: {
   { id: 'RECEPTION', label: 'Réception fournisseur' },
   { id: 'TRANSFER_IN', label: 'Transfert (Entrée)' },
   { id: 'TRANSFER_OUT', label: 'Transfert (Sortie)' },
+  { id: 'DOTATION', label: 'Dotation service (Sortie)' },
   { id: 'SALE', label: 'Vente / Délivrance' },
   { id: 'INVENTORY', label: 'Ajustement inventaire' },
   { id: 'LOSS', label: 'Perte (Clôture)' },
@@ -105,6 +109,7 @@ export const PharmacyMovementJournalView: React.FC<
   visibleStorageLocations,
   goodsReceipts,
   stockTransfers,
+  serviceDotations,
   dispensations,
   stockInventories,
   monthlyStockClosings,
@@ -196,6 +201,37 @@ export const PharmacyMovementJournalView: React.FC<
           qtyOut: 0,
           detail: `Depuis ${tr.sourceLocation} · ${tr.reason}`,
           operatorName: tr.initiatedBy,
+        });
+      });
+    });
+
+    // 2b. Service Dotations (Sortie vers un service hospitalier - uniquement Validée)
+    serviceDotations.forEach((dot) => {
+      if (dot.status !== 'Validée') return;
+      const timestamp = `${dot.dotationDate}${
+        dot.dotationTime ? ` ${dot.dotationTime}` : ' 00:00'
+      }`;
+      const dateKey = extractDateKey(dot.dotationDate);
+      dot.items.forEach((item, idx) => {
+        rawEvents.push({
+          id: `DOT-${dot.id}-${idx}`,
+          timestamp,
+          dateKey,
+          category: 'DOTATION',
+          movementTypeLabel: 'Dotation service (Sortie)',
+          reference: dot.id,
+          medicationId: item.sourceMedicationId,
+          codeCip: item.codeCip,
+          medicationName: item.medicationName,
+          dci: item.dci,
+          batchNumber: item.batchNumber,
+          storageLocation: dot.sourceLocation,
+          qtyIn: 0,
+          qtyOut: item.quantity,
+          detail: `Service : ${dot.serviceName}${
+            dot.requestedBy ? ` · Dem. : ${dot.requestedBy}` : ''
+          }${dot.notes ? ` · ${dot.notes}` : ''}`,
+          operatorName: dot.deliveredBy,
         });
       });
     });
@@ -382,6 +418,7 @@ export const PharmacyMovementJournalView: React.FC<
   }, [
     goodsReceipts,
     stockTransfers,
+    serviceDotations,
     dispensations,
     stockInventories,
     monthlyStockClosings,
@@ -557,7 +594,9 @@ export const PharmacyMovementJournalView: React.FC<
 
   const getTypeColorClass = (cat: RawMovementEvent['category'], qtyIn: number) => {
     if (cat === 'RECEPTION' || cat === 'TRANSFER_IN') return 'text-emerald-700';
-    if (cat === 'SALE' || cat === 'TRANSFER_OUT') return 'text-amber-800';
+    if (cat === 'SALE' || cat === 'TRANSFER_OUT' || cat === 'DOTATION') {
+      return 'text-amber-800';
+    }
     if (cat === 'LOSS') return 'text-red-700';
     if (cat === 'INVENTORY') return qtyIn > 0 ? 'text-emerald-700' : 'text-red-700';
     return 'text-teal-800';
@@ -761,7 +800,7 @@ export const PharmacyMovementJournalView: React.FC<
             -{totals.exits} u.
           </span>
           <span className="text-[11px] text-slate-500 block mt-0.5">
-            Ventes, transferts sortants, pertes
+            Ventes, transferts sortants, dotations, pertes
           </span>
         </div>
 

@@ -4,7 +4,9 @@ import {
   Banknote,
   CheckCircle2,
   ChevronDown,
+  Edit3,
   FilePlus,
+  ListChecks,
   Plus,
   Printer,
   Receipt as ReceiptIcon,
@@ -18,16 +20,22 @@ import {
   DocumentHeaderConfig,
   Invoice,
   InvoiceItem,
+  MedicalCatalogAct,
   Patient,
   Practitioner,
   Receipt,
 } from '../types/gcsante';
-import { formatCFA, MEDICAL_CATALOG_ACTS } from '../data/initialData';
+import {
+  formatCFA,
+  INITIAL_MEDICAL_ACT_CATEGORIES,
+  MEDICAL_CATALOG_ACTS,
+} from '../data/initialData';
 import {
   printThermalTicket80mm,
   resolveDocumentLayout,
 } from '../utils/documentLayoutEngine';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
+import { MedicalCatalogActsModal } from './MedicalCatalogActsModal';
 
 interface BillingCashierModuleProps {
   activeSubTab: BureauEntreeSubTab;
@@ -37,6 +45,16 @@ interface BillingCashierModuleProps {
   patients: Patient[];
   practitioners: Practitioner[];
   documentHeaderConfig: DocumentHeaderConfig;
+  medicalCatalogActs?: MedicalCatalogAct[];
+  medicalActCategories?: string[];
+  onAddMedicalCatalogAct?: (act: MedicalCatalogAct) => void;
+  onUpdateMedicalCatalogAct?: (
+    act: MedicalCatalogAct,
+    previousCode: string
+  ) => void;
+  onAddMedicalActCategory?: (name: string) => void;
+  onRenameMedicalActCategory?: (oldName: string, newName: string) => void;
+  onDeleteMedicalActCategory?: (name: string) => void;
   preselectedPatientId?: string | null;
   onClearPreselectedPatient?: () => void;
   onCreateInvoice: (invoice: Invoice) => void;
@@ -51,11 +69,37 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   patients,
   practitioners,
   documentHeaderConfig,
+  medicalCatalogActs = MEDICAL_CATALOG_ACTS,
+  medicalActCategories = INITIAL_MEDICAL_ACT_CATEGORIES,
+  onAddMedicalCatalogAct,
+  onUpdateMedicalCatalogAct,
+  onAddMedicalActCategory,
+  onRenameMedicalActCategory,
+  onDeleteMedicalActCategory,
   preselectedPatientId,
   onClearPreselectedPatient,
   onCreateInvoice,
   onProcessPayment,
 }) => {
+  const [showActsModal, setShowActsModal] = useState(false);
+  const [actsModalInitialLabel, setActsModalInitialLabel] = useState('');
+  const [actsModalEditCode, setActsModalEditCode] = useState<string | null>(
+    null
+  );
+
+  const openCreateActModal = (prefillLabel = '') => {
+    setActsModalEditCode(null);
+    setActsModalInitialLabel(prefillLabel);
+    setActDropdownOpen(false);
+    setShowActsModal(true);
+  };
+
+  const openEditActModal = (code: string) => {
+    setActsModalEditCode(code);
+    setActsModalInitialLabel('');
+    setActDropdownOpen(false);
+    setShowActsModal(true);
+  };
   const activePractitioners = practitioners.filter((p) => p.active !== false);
 
   // New invoice builder state (Service Facturation - Bureau d'entrée)
@@ -71,26 +115,14 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   const invoiceFormRef = useRef<HTMLDivElement>(null);
 
   const [invDoctor, setInvDoctor] = useState<string>('');
-  const [selectedActCode, setSelectedActCode] = useState<string>(
-    MEDICAL_CATALOG_ACTS[0].code
-  );
-  const [actSearchInput, setActSearchInput] = useState<string>(
-    `[${MEDICAL_CATALOG_ACTS[0].code}] ${MEDICAL_CATALOG_ACTS[0].label}`
-  );
+  const [selectedActCode, setSelectedActCode] = useState<string>('');
+  const [actSearchInput, setActSearchInput] = useState<string>('');
   const [actDropdownOpen, setActDropdownOpen] = useState<boolean>(false);
   const [actActiveIndex, setActActiveIndex] = useState<number>(0);
   const actBoxRef = useRef<HTMLDivElement>(null);
   const actInputRef = useRef<HTMLInputElement>(null);
   const [actQuantity, setActQuantity] = useState<number>(1);
-  const [draftItems, setDraftItems] = useState<InvoiceItem[]>([
-    {
-      code: MEDICAL_CATALOG_ACTS[0].code,
-      label: MEDICAL_CATALOG_ACTS[0].label,
-      category: MEDICAL_CATALOG_ACTS[0].category,
-      quantity: 1,
-      unitPrice: MEDICAL_CATALOG_ACTS[0].defaultPrice,
-    },
-  ]);
+  const [draftItems, setDraftItems] = useState<InvoiceItem[]>([]);
   const [billingNotice, setBillingNotice] = useState<string | null>(null);
 
   // Cashier desk state (Service Caisse - Bureau d'entrée)
@@ -125,11 +157,19 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
       if (activeSubTab === 'caisse') {
         setCashierSearchQuery(preselectedPatientId);
       } else {
-        setInvPatientId(preselectedPatientId);
         const found = patients.find((p) => p.id === preselectedPatientId);
-        if (found) {
-          setPatientSearchInput(`${found.fullName} (${found.id})`);
-        }
+        setInvPatientId(preselectedPatientId);
+        setPatientSearchInput(found ? `${found.fullName} (${found.id})` : '');
+        setPatientDropdownOpen(false);
+        setPatientActiveIndex(0);
+        setInvDoctor('');
+        setDraftItems([]);
+        setSelectedActCode('');
+        setActSearchInput('');
+        setActQuantity(1);
+        setActDropdownOpen(false);
+        setActActiveIndex(0);
+        setBillingNotice(null);
       }
       if (onClearPreselectedPatient) {
         onClearPreselectedPatient();
@@ -238,23 +278,23 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
   const filteredCatalogActs = useMemo(() => {
     const q = actSearchInput.trim().toLowerCase();
-    const selectedAct = MEDICAL_CATALOG_ACTS.find(
+    const selectedAct = medicalCatalogActs.find(
       (a) => a.code === selectedActCode
     );
     const selectedDisplay = selectedAct
       ? `[${selectedAct.code}] ${selectedAct.label}`.toLowerCase()
       : '';
-    if (!q || q === selectedDisplay) return MEDICAL_CATALOG_ACTS;
-    return MEDICAL_CATALOG_ACTS.filter(
+    if (!q || q === selectedDisplay) return medicalCatalogActs;
+    return medicalCatalogActs.filter(
       (act) =>
         act.code.toLowerCase().includes(q) ||
         act.label.toLowerCase().includes(q) ||
         act.category.toLowerCase().includes(q) ||
         String(act.defaultPrice).includes(q)
     );
-  }, [actSearchInput, selectedActCode]);
+  }, [actSearchInput, selectedActCode, medicalCatalogActs]);
 
-  const handleSelectCatalogAct = (act: (typeof MEDICAL_CATALOG_ACTS)[number]) => {
+  const handleSelectCatalogAct = (act: MedicalCatalogAct) => {
     setSelectedActCode(act.code);
     setActSearchInput(`[${act.code}] ${act.label}`);
     setActDropdownOpen(false);
@@ -318,16 +358,17 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   const draftInsuranceAmount = Math.round((draftSubtotal * coverageRate) / 100);
   const draftPatientPayable = draftSubtotal - draftInsuranceAmount;
 
-  const handleAddActToDraft = () => {
-    const act = MEDICAL_CATALOG_ACTS.find((a) => a.code === selectedActCode);
-    if (!act) return;
-    const qty = Math.max(1, Math.min(99, Math.floor(Number(actQuantity) || 1)));
+  const appendActToDraft = (act: MedicalCatalogAct, qtyInput = 1) => {
+    const qty = Math.max(1, Math.min(99, Math.floor(Number(qtyInput) || 1)));
     setDraftItems((prev) => {
       const existingIdx = prev.findIndex((i) => i.code === act.code);
       if (existingIdx > -1) {
         const updated = [...prev];
         updated[existingIdx] = {
           ...updated[existingIdx],
+          label: act.label,
+          category: act.category,
+          unitPrice: act.defaultPrice,
           quantity: updated[existingIdx].quantity + qty,
         };
         return updated;
@@ -343,6 +384,12 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
         },
       ];
     });
+  };
+
+  const handleAddActToDraft = () => {
+    const act = medicalCatalogActs.find((a) => a.code === selectedActCode);
+    if (!act) return;
+    appendActToDraft(act, actQuantity);
     setSelectedActCode('');
     setActSearchInput('');
     setActQuantity(1);
@@ -467,6 +514,18 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                 Émission des factures de consultations, examens et hospitalisations, puis transmission au Service Caisse du Bureau d’entrée.
               </p>
             </>
+          ) : activeSubTab === 'actes' ? (
+            <>
+              <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
+                Bureau d’entrée · Gérer les actes
+              </span>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
+                Catalogue & Tarifs des Actes Médicaux
+              </h1>
+              <p className="text-sm text-slate-600 mt-1">
+                Créez, modifiez les désignations et les tarifs officiels des actes médicaux facturés au Bureau d’entrée.
+              </p>
+            </>
           ) : (
             <>
               <span className="text-xs font-semibold text-teal-700 uppercase tracking-wider">
@@ -484,18 +543,30 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {activeSubTab === 'facturation' && (
-            <button
-              type="button"
-              onClick={handleStartNewInvoice}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Créer une nouvelle facture
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => openCreateActModal('')}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ListChecks className="w-4 h-4 text-teal-700" />
+                Gérer les actes ({medicalCatalogActs.length})
+              </button>
+              <button
+                type="button"
+                onClick={handleStartNewInvoice}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Créer une nouvelle facture
+              </button>
+            </>
           )}
           <div className="px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs text-slate-700 font-medium whitespace-nowrap shrink-0">
             {activeSubTab === 'facturation'
               ? `Agent Facturation · ${activeUser.fullName}`
+              : activeSubTab === 'actes'
+              ? `${medicalCatalogActs.length} acte(s) au catalogue`
               : `Poste Encaissement seul · ${pendingInvoices.length} facture(s) en attente`}
           </div>
         </div>
@@ -667,9 +738,19 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                 <label className="block text-xs font-semibold text-slate-800">
                   Ajouter un acte médical du barème officiel GCsanté
                 </label>
-                <span className="text-[11px] text-slate-500">
-                  {MEDICAL_CATALOG_ACTS.length} actes disponibles
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-[11px] text-slate-500">
+                    {medicalCatalogActs.length} actes disponibles
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openCreateActModal('')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Créer / modifier un acte
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2.5 min-w-0">
@@ -730,8 +811,18 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                   {actDropdownOpen && (
                     <div className="absolute z-30 left-0 right-0 mt-1.5 bg-white border border-slate-300 rounded-lg shadow-lg max-h-64 overflow-y-auto divide-y divide-slate-100">
                       {filteredCatalogActs.length === 0 ? (
-                        <div className="px-3.5 py-4 text-xs text-slate-500 text-center">
-                          Aucun acte trouvé pour « {actSearchInput} ».
+                        <div className="px-3.5 py-4 text-xs text-slate-500 text-center space-y-2.5">
+                          <p>
+                            Aucun acte trouvé pour « {actSearchInput} ».
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => openCreateActModal(actSearchInput.trim())}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Créer cet acte médical
+                          </button>
                         </div>
                       ) : (
                         filteredCatalogActs.map((act, idx) => {
@@ -794,17 +885,28 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                       className="w-20 px-3 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                     {(() => {
-                      const activeAct = MEDICAL_CATALOG_ACTS.find(
+                      const activeAct = medicalCatalogActs.find(
                         (a) => a.code === selectedActCode
                       );
                       if (!activeAct) return null;
                       return (
-                        <span className="text-xs text-slate-500 font-mono tabular-nums">
-                          PU :{' '}
-                          <strong className="text-slate-800">
-                            {formatCFA(activeAct.defaultPrice)}
-                          </strong>
-                        </span>
+                        <div className="inline-flex items-center gap-2">
+                          <span className="text-xs text-slate-500 font-mono tabular-nums">
+                            PU :{' '}
+                            <strong className="text-slate-800">
+                              {formatCFA(activeAct.defaultPrice)}
+                            </strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openEditActModal(activeAct.code)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md cursor-pointer"
+                            title="Modifier cet acte médical"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Modifier
+                          </button>
+                        </div>
                       );
                     })()}
                   </div>
@@ -1592,6 +1694,84 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
           </div>
         </div>
       )}
+
+      {/* SERVICE 3 : GÉRER LES ACTES (CATALOGUE & TARIFS) */}
+      {activeSubTab === 'actes' && (
+        <MedicalCatalogActsModal
+          open
+          variant="inline"
+          onClose={() => undefined}
+          acts={medicalCatalogActs}
+          categories={medicalActCategories}
+          onAddCategory={onAddMedicalActCategory}
+          onRenameCategory={onRenameMedicalActCategory}
+          onDeleteCategory={onDeleteMedicalActCategory}
+          onAddAct={(act) => {
+            onAddMedicalCatalogAct?.(act);
+          }}
+          onUpdateAct={(updated, previousCode) => {
+            onUpdateMedicalCatalogAct?.(updated, previousCode);
+            if (selectedActCode === previousCode) {
+              setSelectedActCode(updated.code);
+              setActSearchInput(`[${updated.code}] ${updated.label}`);
+            }
+            setDraftItems((prev) =>
+              prev.map((item) =>
+                item.code === previousCode
+                  ? {
+                      ...item,
+                      code: updated.code,
+                      label: updated.label,
+                      category: updated.category,
+                      unitPrice: updated.defaultPrice,
+                    }
+                  : item
+              )
+            );
+          }}
+        />
+      )}
+
+      <MedicalCatalogActsModal
+        open={showActsModal}
+        onClose={() => setShowActsModal(false)}
+        acts={medicalCatalogActs}
+        categories={medicalActCategories}
+        onAddCategory={onAddMedicalActCategory}
+        onRenameCategory={onRenameMedicalActCategory}
+        onDeleteCategory={onDeleteMedicalActCategory}
+        initialLabel={actsModalInitialLabel}
+        initialEditCode={actsModalEditCode}
+        onAddAct={(act) => {
+          onAddMedicalCatalogAct?.(act);
+        }}
+        onUpdateAct={(updated, previousCode) => {
+          onUpdateMedicalCatalogAct?.(updated, previousCode);
+          if (selectedActCode === previousCode) {
+            setSelectedActCode(updated.code);
+            setActSearchInput(`[${updated.code}] ${updated.label}`);
+          }
+          setDraftItems((prev) =>
+            prev.map((item) =>
+              item.code === previousCode
+                ? {
+                    ...item,
+                    code: updated.code,
+                    label: updated.label,
+                    category: updated.category,
+                    unitPrice: updated.defaultPrice,
+                  }
+                : item
+            )
+          );
+        }}
+        onAddActToInvoice={(act) => {
+          appendActToDraft(act, actQuantity);
+          setSelectedActCode('');
+          setActSearchInput('');
+          setActQuantity(1);
+        }}
+      />
     </div>
   );
 };

@@ -47,6 +47,7 @@ interface AdmissionsModuleProps {
     service: HospitalService,
     previousName?: string
   ) => void;
+  onDeleteHospitalService?: (serviceId: string) => void;
   preselectedPatientId?: string | null;
   onClearPreselectedPatient?: () => void;
   onAddAdmission: (admission: Admission) => void;
@@ -333,6 +334,7 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   hospitalServices = INITIAL_HOSPITAL_SERVICES,
   onAddHospitalService,
   onUpdateHospitalService,
+  onDeleteHospitalService,
   preselectedPatientId,
   onClearPreselectedPatient,
   onAddAdmission,
@@ -400,14 +402,14 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Form states for new admission (supports 1 or more services sharing the same ID)
-  const [patientId, setPatientId] = useState<string>(patients[0]?.id || '');
+  const [patientId, setPatientId] = useState<string>('');
   const [admType, setAdmType] = useState<Admission['type']>('Hospitalisation');
   const [draftStays, setDraftStays] = useState<DraftServiceStay[]>(() => [
     {
       key: 'draft-1',
-      department: 'Médecine Générale',
-      roomBed: 'Pavillon A · Chambre 108 · Lit 1',
-      attendingDoctor: defaultDoctorName,
+      department: '',
+      roomBed: '',
+      attendingDoctor: '',
       entryDate: getTodayDateString(),
       entryTime: getCurrentTimeString(),
       exitDate: '',
@@ -421,9 +423,32 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   const [notes, setNotes] = useState('');
   const [newAdmError, setNewAdmError] = useState<string | null>(null);
 
+  const resetNewAdmissionForm = (preselectId = '') => {
+    setPatientId(preselectId);
+    setAdmType('Hospitalisation');
+    setDraftStays([
+      {
+        key: `draft-${Date.now()}`,
+        department: '',
+        roomBed: '',
+        attendingDoctor: '',
+        entryDate: getTodayDateString(),
+        entryTime: getCurrentTimeString(),
+        exitDate: '',
+        exitTime: '',
+        status: 'En cours',
+        notes: '',
+      },
+    ]);
+    setReason('');
+    setDiagnosis('');
+    setNotes('');
+    setNewAdmError(null);
+  };
+
   useEffect(() => {
     if (preselectedPatientId) {
-      setPatientId(preselectedPatientId);
+      resetNewAdmissionForm(preselectedPatientId);
       setShowNewAdmissionModal(true);
       if (onClearPreselectedPatient) {
         onClearPreselectedPatient();
@@ -513,21 +538,7 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
   };
 
   const handleOpenNewAdmissionModal = () => {
-    setNewAdmError(null);
-    setDraftStays([
-      {
-        key: `draft-${Date.now()}`,
-        department: 'Médecine Générale',
-        roomBed: 'Pavillon A · Chambre 108 · Lit 1',
-        attendingDoctor: defaultDoctorName,
-        entryDate: getTodayDateString(),
-        entryTime: getCurrentTimeString(),
-        exitDate: '',
-        exitTime: '',
-        status: 'En cours',
-        notes: '',
-      },
-    ]);
+    resetNewAdmissionForm('');
     setShowNewAdmissionModal(true);
   };
 
@@ -576,6 +587,10 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
     }
 
     for (const row of draftStays) {
+      if (!row.department.trim()) {
+        setNewAdmError('Veuillez sélectionner un service médical.');
+        return;
+      }
       if (!row.entryDate) {
         setNewAdmError('Chaque service doit avoir une date d’entrée.');
         return;
@@ -594,7 +609,7 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
       id: `STAY-${nextNum}-${idx + 1}`,
       department: row.department,
       roomBed: row.roomBed.trim() || 'À préciser',
-      attendingDoctor: row.attendingDoctor || defaultDoctorName,
+      attendingDoctor: row.attendingDoctor || '',
       entryDate: row.entryDate,
       entryTime: row.entryTime || '08:00',
       exitDate: row.exitDate || undefined,
@@ -1734,10 +1749,12 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                     Patient à admettre *
                   </label>
                   <select
+                    required
                     value={patientId}
                     onChange={(e) => setPatientId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                   >
+                    <option value="">— Sélectionner un patient —</option>
                     {patients.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.fullName} ({p.id} · {p.insuranceProvider})
@@ -1828,6 +1845,7 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                               Service médical *
                             </label>
                             <select
+                              required
                               value={row.department}
                               onChange={(e) =>
                                 handleUpdateDraftStay(row.key, {
@@ -1835,8 +1853,9 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                                     .value as AdmissionDepartment,
                                 })
                               }
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
                             >
+                              <option value="">— Sélectionner un service —</option>
                               {Array.from(
                                 new Set([
                                   ...availableDepartments,
@@ -1877,10 +1896,13 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
                                   attendingDoctor: e.target.value,
                                 })
                               }
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
                             >
+                              <option value="">— Sélectionner un médecin —</option>
                               {activePractitioners.length === 0 ? (
-                                <option value="">Aucun docteur actif</option>
+                                <option value="" disabled>
+                                  Aucun docteur actif
+                                </option>
                               ) : (
                                 activePractitioners.map((prac) => (
                                   <option key={prac.id} value={prac.name}>
@@ -2534,8 +2556,10 @@ export const AdmissionsModule: React.FC<AdmissionsModuleProps> = ({
           onClose={() => setShowServicesModal(false)}
           services={hospitalServices}
           practitioners={practitioners}
+          admissions={admissions}
           onAddService={onAddHospitalService}
           onUpdateService={onUpdateHospitalService}
+          onDeleteService={onDeleteHospitalService}
         />
       )}
     </div>
