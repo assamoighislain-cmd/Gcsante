@@ -56,6 +56,7 @@ interface BillingCashierModuleProps {
   onRenameMedicalActCategory?: (oldName: string, newName: string) => void;
   onDeleteMedicalActCategory?: (name: string) => void;
   preselectedPatientId?: string | null;
+  billingResetNonce?: number;
   onClearPreselectedPatient?: () => void;
   onCreateInvoice: (invoice: Invoice) => void;
   onProcessPayment: (invoiceId: string, receipt: Receipt) => void;
@@ -77,6 +78,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   onRenameMedicalActCategory,
   onDeleteMedicalActCategory,
   preselectedPatientId,
+  billingResetNonce = 0,
   onClearPreselectedPatient,
   onCreateInvoice,
   onProcessPayment,
@@ -104,10 +106,8 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
   // New invoice builder state (Service Facturation - Bureau d'entrée)
   const formatPatientDisplay = (p: Patient) => `${p.fullName} (${p.id})`;
-  const [invPatientId, setInvPatientId] = useState<string>(patients[0]?.id || '');
-  const [patientSearchInput, setPatientSearchInput] = useState<string>(() =>
-    patients[0] ? formatPatientDisplay(patients[0]) : ''
-  );
+  const [invPatientId, setInvPatientId] = useState<string>('');
+  const [patientSearchInput, setPatientSearchInput] = useState<string>('');
   const [patientDropdownOpen, setPatientDropdownOpen] = useState<boolean>(false);
   const [patientActiveIndex, setPatientActiveIndex] = useState<number>(0);
   const patientBoxRef = useRef<HTMLDivElement>(null);
@@ -153,13 +153,32 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   );
 
   useEffect(() => {
+    if (billingResetNonce > 0 && activeSubTab !== 'caisse') {
+      setInvPatientId('');
+      setPatientSearchInput('');
+      setPatientDropdownOpen(false);
+      setPatientActiveIndex(0);
+      setInvDoctor('');
+      setDraftItems([]);
+      setSelectedActCode('');
+      setActSearchInput('');
+      setActQuantity(1);
+      setActDropdownOpen(false);
+      setActActiveIndex(0);
+      setBillingNotice(null);
+      setShowActsModal(false);
+      setActsModalEditCode(null);
+      setActsModalInitialLabel('');
+    }
+  }, [billingResetNonce, activeSubTab]);
+
+  useEffect(() => {
     if (preselectedPatientId) {
       if (activeSubTab === 'caisse') {
         setCashierSearchQuery(preselectedPatientId);
       } else {
-        const found = patients.find((p) => p.id === preselectedPatientId);
-        setInvPatientId(preselectedPatientId);
-        setPatientSearchInput(found ? `${found.fullName} (${found.id})` : '');
+        setInvPatientId('');
+        setPatientSearchInput('');
         setPatientDropdownOpen(false);
         setPatientActiveIndex(0);
         setInvDoctor('');
@@ -170,12 +189,15 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
         setActDropdownOpen(false);
         setActActiveIndex(0);
         setBillingNotice(null);
+        setShowActsModal(false);
+        setActsModalEditCode(null);
+        setActsModalInitialLabel('');
       }
       if (onClearPreselectedPatient) {
         onClearPreselectedPatient();
       }
     }
-  }, [preselectedPatientId, activeSubTab, onClearPreselectedPatient, patients]);
+  }, [preselectedPatientId, activeSubTab, onClearPreselectedPatient]);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -267,6 +289,9 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   const handleStartNewInvoice = () => {
     resetInvoiceFields();
     setBillingNotice(null);
+    setShowActsModal(false);
+    setActsModalEditCode(null);
+    setActsModalInitialLabel('');
     invoiceFormRef.current?.scrollIntoView({
       behavior: 'smooth',
       block: 'start',

@@ -491,6 +491,7 @@ export default function App() {
   const [preselectedPatientId, setPreselectedPatientId] = useState<string | null>(
     null
   );
+  const [billingResetNonce, setBillingResetNonce] = useState<number>(0);
 
   // Fetch Admin-managed user accounts strictly when authenticated online as Administrator
   useEffect(() => {
@@ -2208,6 +2209,12 @@ export default function App() {
     setActiveTab(tab);
     if (tab === 'billing_cashier') {
       setBureauEntreeMenuOpen(true);
+      if (
+        !(activeUser.pole === 'bureau_entree' && activeUser.service === 'caisse')
+      ) {
+        setPreselectedPatientId(null);
+        setBillingResetNonce((n) => n + 1);
+      }
       if (activeUser.pole === 'bureau_entree') {
         setBureauEntreeSubTab(
           activeUser.service === 'caisse' ? 'caisse' : 'facturation'
@@ -2235,15 +2242,20 @@ export default function App() {
 
   const handleNavigateWithPatient = (tab: NavigationTab, patientId: string) => {
     if (!allowedNavIds.includes(tab)) return;
+    if (tab === 'billing_cashier') {
+      const isCaisseOnly =
+        activeUser.pole === 'bureau_entree' && activeUser.service === 'caisse';
+      setPreselectedPatientId(isCaisseOnly ? patientId : null);
+      setBillingResetNonce((n) => n + 1);
+      handleNavigate(tab);
+      if (!isCaisseOnly) {
+        setBureauEntreeSubTab('facturation');
+        setBureauEntreeMenuOpen(true);
+      }
+      return;
+    }
     setPreselectedPatientId(patientId);
     handleNavigate(tab);
-    if (
-      tab === 'billing_cashier' &&
-      !(activeUser.pole === 'bureau_entree' && activeUser.service === 'caisse')
-    ) {
-      setBureauEntreeSubTab('facturation');
-      setBureauEntreeMenuOpen(true);
-    }
   };
 
   const handleOpenCashierForPatient = (
@@ -3595,6 +3607,10 @@ export default function App() {
                             onClick={() => {
                               setActiveTab('billing_cashier');
                               setBureauEntreeSubTab(sub.id);
+                              if (sub.id === 'facturation') {
+                                setPreselectedPatientId(null);
+                                setBillingResetNonce((n) => n + 1);
+                              }
                             }}
                             className={`w-full flex items-center justify-between px-3 py-2 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                               isSubActive
@@ -3831,6 +3847,10 @@ export default function App() {
                                   onClick={() => {
                                     setActiveTab('billing_cashier');
                                     setBureauEntreeSubTab(sub.id);
+                                    if (sub.id === 'facturation') {
+                                      setPreselectedPatientId(null);
+                                      setBillingResetNonce((n) => n + 1);
+                                    }
                                     setMobileMenuOpen(false);
                                   }}
                                   className={`w-full flex items-center justify-between px-3 py-2 text-xs rounded-md whitespace-nowrap ${
@@ -4175,6 +4195,7 @@ export default function App() {
                 onRenameMedicalActCategory={handleRenameMedicalActCategory}
                 onDeleteMedicalActCategory={handleDeleteMedicalActCategory}
                 preselectedPatientId={preselectedPatientId}
+                billingResetNonce={billingResetNonce}
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onCreateInvoice={handleCreateInvoice}
                 onProcessPayment={handleProcessPayment}
