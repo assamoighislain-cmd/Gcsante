@@ -138,13 +138,15 @@ export const PharmacyMovementJournalView: React.FC<
   const computedJournal = useMemo<ComputedMovementRow[]>(() => {
     const rawEvents: RawMovementEvent[] = [];
 
-    // 1. Goods Receipts (Entrée fournisseur)
+    // 1. Goods Receipts (Entrée fournisseur — uniquement après validation)
     goodsReceipts.forEach((rec) => {
-      const dateKey = extractDateKey(rec.receiptDate);
+      if (rec.status !== 'Validé & Entré en stock') return;
+      const movementTimestamp = rec.validatedAt || rec.receiptDate;
+      const dateKey = extractDateKey(movementTimestamp);
       rec.items.forEach((item, idx) => {
         rawEvents.push({
           id: `REC-${rec.id}-${idx}`,
-          timestamp: rec.receiptDate,
+          timestamp: movementTimestamp,
           dateKey,
           category: 'RECEPTION',
           movementTypeLabel: 'Réception fournisseur',
@@ -157,7 +159,7 @@ export const PharmacyMovementJournalView: React.FC<
           qtyIn: item.quantityReceived,
           qtyOut: 0,
           detail: `${rec.supplierName} · BL ${rec.deliveryNoteRef}`,
-          operatorName: rec.receivedBy,
+          operatorName: rec.validatedBy || rec.receivedBy,
         });
       });
     });

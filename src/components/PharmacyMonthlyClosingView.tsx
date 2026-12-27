@@ -161,7 +161,9 @@ export const PharmacyMonthlyClosingView: React.FC<
     }
 
     return {
-      receipts: goodsReceipts.filter((r) => !closedReceiptIds.has(r.id)),
+      receipts: goodsReceipts.filter(
+        (r) => r.status === 'Validé & Entré en stock' && !closedReceiptIds.has(r.id)
+      ),
       transfers: stockTransfers.filter((t) => !closedTransferIds.has(t.id)),
       dispensations: dispensations.filter(
         (d) => !closedDispensationIds.has(d.id)

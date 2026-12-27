@@ -444,10 +444,32 @@ export function exportGoodsReceiptPdf(
       'Pharmacie Hospitalière · Approvisionnement & Réception Stocks',
     documentTitle: `BON DE RÉCEPTION N° ${receipt.id}`,
     documentDateLabel: `Date : ${receipt.receiptDate}`,
-    documentExtraLine: `BL Fournisseur : ${receipt.deliveryNoteRef}`,
+    documentExtraLine:
+      receipt.status === 'En attente de validation'
+        ? `STATUT : EN ATTENTE · BL : ${receipt.deliveryNoteRef}`
+        : `BL Fournisseur : ${receipt.deliveryNoteRef}`,
   });
 
   const boxWidth = pageWidth - marginX * 2;
+  if (receipt.status === 'En attente de validation') {
+    doc.setFillColor(255, 251, 235);
+    doc.setDrawColor(252, 211, 77);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(marginX, y, boxWidth, 10, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(180, 83, 9);
+    doc.text(
+      cleanPdfText(
+        'EN ATTENTE DE VALIDATION - AUCUN MOUVEMENT DE STOCK EFFECTUÉ'
+      ),
+      pageWidth / 2,
+      y + 6.4,
+      { align: 'center' }
+    );
+    y += 14;
+  }
+
   const halfWidth = boxWidth / 2 - 4;
   const hasNotes = Boolean(receipt.notes && receipt.notes.trim().length > 0);
   const boxHeight = hasNotes ? 35 : 27;

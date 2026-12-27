@@ -144,11 +144,9 @@ interface PharmacyModuleProps {
   ) => void;
   onAddStorageLocation: (location: StorageLocation) => void;
   onAddPharmacySupplier: (supplier: PharmacySupplier) => void;
-  onCreateGoodsReceipt: (
-    receipt: GoodsReceipt,
-    createdBatches: MedicationBatch[],
-    supplierPriceUpdates: SupplierPriceSyncPayload[]
-  ) => void;
+  onCreateGoodsReceipt: (receipt: GoodsReceipt) => void;
+  onValidateGoodsReceipt: (receiptId: string, validatedBy: string) => void;
+  onDeleteGoodsReceipt: (receiptId: string) => void;
   onCreateStockTransfer: (transfer: StockTransfer) => void;
   onCreateServiceDotation: (dotation: ServiceDotation) => void;
   onCancelServiceDotation: (dotationId: string, cancelledBy: string) => void;
@@ -199,6 +197,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   onAddStorageLocation,
   onAddPharmacySupplier,
   onCreateGoodsReceipt,
+  onValidateGoodsReceipt,
+  onDeleteGoodsReceipt,
   onCreateStockTransfer,
   onCreateServiceDotation,
   onCancelServiceDotation,
@@ -4462,6 +4462,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
           goodsReceipts={goodsReceipts}
           onAddSupplier={onAddPharmacySupplier}
           onCreateGoodsReceipt={onCreateGoodsReceipt}
+          onValidateGoodsReceipt={onValidateGoodsReceipt}
+          onDeleteGoodsReceipt={onDeleteGoodsReceipt}
         />
       )}
 

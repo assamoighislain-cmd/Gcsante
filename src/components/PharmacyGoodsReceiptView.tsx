@@ -3,6 +3,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   FileDown,
   FileText,
   PackagePlus,
@@ -41,11 +42,9 @@ interface PharmacyGoodsReceiptViewProps {
   suppliers: PharmacySupplier[];
   goodsReceipts: GoodsReceipt[];
   onAddSupplier: (supplier: PharmacySupplier) => void;
-  onCreateGoodsReceipt: (
-    receipt: GoodsReceipt,
-    createdBatches: MedicationBatch[],
-    supplierPriceUpdates: SupplierPriceSyncPayload[]
-  ) => void;
+  onCreateGoodsReceipt: (receipt: GoodsReceipt) => void;
+  onValidateGoodsReceipt: (receiptId: string, validatedBy: string) => void;
+  onDeleteGoodsReceipt: (receiptId: string) => void;
 }
 
 export const PharmacyGoodsReceiptView: React.FC<
@@ -59,6 +58,8 @@ export const PharmacyGoodsReceiptView: React.FC<
   goodsReceipts,
   onAddSupplier,
   onCreateGoodsReceipt,
+  onValidateGoodsReceipt,
+  onDeleteGoodsReceipt,
 }) => {
   const [viewMode, setViewMode] = useState<'new' | 'history' | 'suppliers'>(
     'new'
@@ -96,9 +97,16 @@ export const PharmacyGoodsReceiptView: React.FC<
   const [historySearch, setHistorySearch] = useState<string>('');
   const [historySupplierFilter, setHistorySupplierFilter] =
     useState<string>('ALL');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<
+    'ALL' | 'PENDING' | 'VALIDATED'
+  >('ALL');
   const [selectedReceiptId, setSelectedReceiptId] = useState<string>(
     goodsReceipts[0]?.id || ''
   );
+  const [confirmValidateId, setConfirmValidateId] = useState<string | null>(
+    null
+  );
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Add Supplier modal state
   const [showSupplierModal, setShowSupplierModal] = useState<boolean>(false);
@@ -319,41 +327,11 @@ export const PharmacyGoodsReceiptView: React.FC<
       notes: receiptNotes.trim() || undefined,
       items: draftItems,
       totalPurchaseAmount: draftTotalAmount,
-      status: 'Validé & Entré en stock',
+      status: 'En attente de validation',
+      syncSupplierPrice,
     };
 
-    const createdBatches: MedicationBatch[] = draftItems.map((item, idx) => {
-      const cat = medicationCatalog.find((c) => c.id === item.catalogId);
-      return {
-        id: `MED-BR-${Date.now()}-${idx}`,
-        catalogId: item.catalogId,
-        codeCip: item.codeCip,
-        name: item.medicationName,
-        dci: item.dci,
-        formDosage: cat?.formDosage || 'Conditionnement standard',
-        category: cat?.category || 'Antibiotique',
-        batchNumber: item.batchNumber,
-        expiryDate: item.expiryDate,
-        stockQuantity: item.quantityReceived,
-        minThreshold: cat?.defaultMinThreshold || 20,
-        unitPrice: cat?.defaultUnitPrice || Math.round(item.purchasePrice * 1.35),
-        purchasePrice: item.purchasePrice,
-        supplierId: selectedSupplier.id,
-        supplierName: selectedSupplier.name,
-        storageLocation: item.storageLocation,
-      };
-    });
-
-    const priceUpdates: SupplierPriceSyncPayload[] = syncSupplierPrice
-      ? draftItems.map((item) => ({
-          catalogId: item.catalogId,
-          supplierId: selectedSupplier.id,
-          supplierName: selectedSupplier.name,
-          purchasePrice: item.purchasePrice,
-        }))
-      : [];
-
-    onCreateGoodsReceipt(newReceipt, createdBatches, priceUpdates);
+    onCreateGoodsReceipt(newReceipt);
 
     setDraftItems([]);
     setDeliveryNoteRef('');
@@ -361,9 +339,9 @@ export const PharmacyGoodsReceiptView: React.FC<
     setSelectedReceiptId(newReceipt.id);
     setViewMode('history');
     setReceiptNotice(
-      `Bon de réception ${newReceipt.id} validé (${draftTotalUnits} unités réceptionnées de ${selectedSupplier.name} — Total achat ${formatCFA(
+      `Bon de réception ${newReceipt.id} enregistré en attente de validation (${draftTotalUnits} unités — Total achat ${formatCFA(
         newReceipt.totalPurchaseAmount
-      )}). Les lots ont été ajoutés au stock.`
+      )}). Aucun stock n’a encore été mouvementé : cliquez sur « Valider & Entrer en stock » pour l’appliquer.`
     );
   };
 
@@ -397,6 +375,18 @@ export const PharmacyGoodsReceiptView: React.FC<
       ) {
         return false;
       }
+      if (
+        historyStatusFilter === 'PENDING' &&
+        r.status !== 'En attente de validation'
+      ) {
+        return false;
+      }
+      if (
+        historyStatusFilter === 'VALIDATED' &&
+        r.status !== 'Validé & Entré en stock'
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         r.id.toLowerCase().includes(q) ||
@@ -409,7 +399,7 @@ export const PharmacyGoodsReceiptView: React.FC<
         )
       );
     });
-  }, [goodsReceipts, historySearch, historySupplierFilter]);
+  }, [goodsReceipts, historySearch, historySupplierFilter, historyStatusFilter]);
 
   const activeReceipt =
     goodsReceipts.find((r) => r.id === selectedReceiptId) ||
@@ -417,12 +407,18 @@ export const PharmacyGoodsReceiptView: React.FC<
     goodsReceipts[0] ||
     null;
 
-  const totalUnitsAllReceipts = goodsReceipts.reduce(
+  const pendingReceiptsCount = goodsReceipts.filter(
+    (r) => r.status === 'En attente de validation'
+  ).length;
+  const validatedReceipts = goodsReceipts.filter(
+    (r) => r.status === 'Validé & Entré en stock'
+  );
+  const totalUnitsAllReceipts = validatedReceipts.reduce(
     (sum, r) =>
       sum + r.items.reduce((s, it) => s + it.quantityReceived, 0),
     0
   );
-  const totalPurchaseAllReceipts = goodsReceipts.reduce(
+  const totalPurchaseAllReceipts = validatedReceipts.reduce(
     (sum, r) => sum + r.totalPurchaseAmount,
     0
   );
@@ -436,13 +432,18 @@ export const PharmacyGoodsReceiptView: React.FC<
             Bons validés
           </span>
           <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-slate-900">
-            {goodsReceipts.length}
+            {validatedReceipts.length}
+            {pendingReceiptsCount > 0 && (
+              <span className="ml-2 text-xs font-sans font-semibold text-amber-700">
+                (+{pendingReceiptsCount} en attente)
+              </span>
+            )}
           </div>
         </div>
 
         <div className="px-4 py-3">
           <span className="text-[11px] font-medium text-slate-500">
-            Unités reçues
+            Unités entrées en stock
           </span>
           <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-teal-800">
             {new Intl.NumberFormat('fr-FR').format(totalUnitsAllReceipts)}
@@ -451,7 +452,7 @@ export const PharmacyGoodsReceiptView: React.FC<
 
         <div className="px-4 py-3">
           <span className="text-[11px] font-medium text-slate-500">
-            Total achats
+            Total achats validés
           </span>
           <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-slate-900">
             {formatCFA(totalPurchaseAllReceipts)}
@@ -969,8 +970,11 @@ export const PharmacyGoodsReceiptView: React.FC<
                   className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <ClipboardCheck className="w-4 h-4" />
-                  Valider le Bon de réception & Entrer en stock
+                  Enregistrer le Bon (En attente de validation)
                 </button>
+                <p className="text-[11px] text-slate-500 text-center">
+                  Le stock ne sera mouvementé qu’après validation explicite du bon dans l’historique.
+                </p>
               </div>
             </div>
           </div>
@@ -1022,6 +1026,28 @@ export const PharmacyGoodsReceiptView: React.FC<
                   ))}
                 </select>
               </div>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {(
+                  [
+                    { id: 'ALL', label: `Tous (${goodsReceipts.length})` },
+                    { id: 'PENDING', label: `En attente (${pendingReceiptsCount})` },
+                    { id: 'VALIDATED', label: `Validés (${validatedReceipts.length})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setHistoryStatusFilter(tab.id)}
+                    className={`flex-1 py-1 px-2 text-[11px] font-medium rounded-md cursor-pointer transition-colors ${
+                      historyStatusFilter === tab.id
+                        ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="divide-y divide-slate-200 max-h-[600px] overflow-y-auto">
@@ -1068,9 +1094,16 @@ export const PharmacyGoodsReceiptView: React.FC<
                           <div className="text-xs font-bold text-slate-900">
                             {formatCFA(rec.totalPurchaseAmount)}
                           </div>
-                          <div className="text-[11px] font-sans text-emerald-700 mt-0.5">
-                            Entré en stock
-                          </div>
+                          {rec.status === 'En attente de validation' ? (
+                            <div className="inline-flex items-center gap-1 text-[11px] font-sans font-semibold text-amber-700 mt-0.5">
+                              <Clock className="w-3 h-3" />
+                              En attente
+                            </div>
+                          ) : (
+                            <div className="text-[11px] font-sans font-semibold text-emerald-700 mt-0.5">
+                              Validé · Entré en stock
+                            </div>
+                          )}
                         </div>
                       </div>
                     </button>
@@ -1084,21 +1117,119 @@ export const PharmacyGoodsReceiptView: React.FC<
           <div className="lg:col-span-7">
             {activeReceipt ? (
               <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 printable-area">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-200 no-print">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 no-print">
                   <span className="text-xs font-semibold text-slate-700">
                     Aperçu Officiel du Bon de Réception
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      exportGoodsReceiptPdf(activeReceipt, documentHeaderConfig)
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                    Imprimer le Bon de réception (PDF)
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeReceipt.status === 'En attente de validation' && (
+                      <>
+                        {confirmValidateId === activeReceipt.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onValidateGoodsReceipt(
+                                  activeReceipt.id,
+                                  `${activeUser.fullName} (${activeUser.counterLabel})`
+                                );
+                                setConfirmValidateId(null);
+                                setReceiptNotice(
+                                  `Bon de réception ${activeReceipt.id} validé : les lots ont été ajoutés au stock et figurent désormais dans le Journal des mouvements.`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Confirmer l’entrée en stock
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmValidateId(null)}
+                              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              setConfirmValidateId(activeReceipt.id);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5" />
+                            Valider & Entrer en stock
+                          </button>
+                        )}
+
+                        {confirmDeleteId === activeReceipt.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const delId = activeReceipt.id;
+                                onDeleteGoodsReceipt(delId);
+                                setConfirmDeleteId(null);
+                                setSelectedReceiptId('');
+                                setReceiptNotice(
+                                  `Bon de réception en attente ${delId} supprimé (aucun mouvement de stock effectué).`
+                                );
+                              }}
+                              className="px-2.5 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer"
+                            >
+                              Supprimer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1.5 text-xs font-medium text-slate-600 border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                            >
+                              Non
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmValidateId(null);
+                              setConfirmDeleteId(activeReceipt.id);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg cursor-pointer"
+                            title="Supprimer ce brouillon en attente"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Supprimer
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportGoodsReceiptPdf(
+                          activeReceipt,
+                          documentHeaderConfig
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      Imprimer (PDF)
+                    </button>
+                  </div>
                 </div>
+
+                {activeReceipt.status === 'En attente de validation' && (
+                  <div className="px-4 py-2.5 bg-amber-50 border border-amber-300 rounded-lg text-xs text-amber-900 flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>
+                      <strong>Bon en attente de validation :</strong> aucun mouvement de stock ni mise à jour de prix fournisseur n’a été effectué. Cliquez sur <strong>Valider & Entrer en stock</strong> pour intégrer ces lots.
+                    </span>
+                  </div>
+                )}
 
                 <PrintableDocumentHeader
                   config={documentHeaderConfig}
@@ -1231,7 +1362,15 @@ export const PharmacyGoodsReceiptView: React.FC<
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       Statut : {activeReceipt.status}
+                      {activeReceipt.validatedAt
+                        ? ` · Le ${activeReceipt.validatedAt}`
+                        : ''}
                     </p>
+                    {activeReceipt.validatedBy && (
+                      <p className="text-[10px] text-slate-500">
+                        Par : {activeReceipt.validatedBy}
+                      </p>
+                    )}
                     <div className="h-10" />
                   </div>
                 </div>

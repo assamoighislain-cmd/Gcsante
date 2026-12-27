@@ -1454,6 +1454,88 @@ export async function createApiApp(): Promise<Express> {
     }
   );
 
+  app.delete(
+    '/api/data',
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (req.authSession?.user.role !== 'admin') {
+        res.status(403).json({
+          error: 'Seul l’administrateur peut vider la base de données.',
+        });
+        return;
+      }
+
+      const preserveKeys = new Set<string>([
+        'documentHeaderConfig',
+        'patientCounterConfig',
+      ]);
+      const operationalKeys = Array.from(ALLOWED_STATE_COLLECTIONS).filter(
+        (key) => !preserveKeys.has(key)
+      );
+
+      if (!supabase) {
+        res.json({ configured: false, clearedKeys: operationalKeys });
+        return;
+      }
+      if (SUPABASE_KEY_HINT) {
+        res.status(500).json({
+          error: formatSupabaseWriteError(null, ''),
+        });
+        return;
+      }
+
+      try {
+        const { error } = await supabase
+          .from('gcsante_state_collections')
+          .delete()
+          .in('collection_key', operationalKeys);
+        if (error) {
+          console.error(
+            'Supabase state wipe failed:',
+            error.code || 'unknown',
+            error.message
+          );
+          res.status(500).json({
+            error: formatSupabaseWriteError(
+              error,
+              'Impossible de vider la base de données.'
+            ),
+          });
+          return;
+        }
+
+        const emptyCollections: Record<string, unknown> = {};
+        for (const key of operationalKeys) {
+          emptyCollections[key] = [];
+        }
+        const nowIso = new Date().toISOString();
+        const updatedBy = req.authSession?.user.email || 'admin';
+        const sourceClientId = String(
+          req.headers['x-gcsante-client-id'] || ''
+        ).slice(0, 64);
+
+        broadcastCollectionsUpdate({
+          keys: operationalKeys,
+          collections: emptyCollections,
+          updatedAt: nowIso,
+          updatedBy,
+          sourceClientId: sourceClientId || undefined,
+        });
+
+        res.json({
+          configured: true,
+          clearedKeys: operationalKeys,
+          updatedAt: nowIso,
+        });
+      } catch (err) {
+        console.error('Unexpected state wipe error:', err);
+        res.status(500).json({
+          error: 'Impossible de vider la base de données.',
+        });
+      }
+    }
+  );
+
   // ==========================================================================
   // ADMIN-ONLY USER ACCOUNT MANAGEMENT ROUTES (/api/users)
   // ==========================================================================

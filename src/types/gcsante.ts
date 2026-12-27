@@ -397,7 +397,10 @@ export interface GoodsReceipt {
   notes?: string;
   items: GoodsReceiptItem[];
   totalPurchaseAmount: number;
-  status: 'Validé & Entré en stock';
+  status: 'En attente de validation' | 'Validé & Entré en stock';
+  validatedAt?: string;
+  validatedBy?: string;
+  syncSupplierPrice?: boolean;
 }
 
 export interface StockTransferItem {

@@ -93,7 +93,6 @@ import { AdmissionsModule } from './components/AdmissionsModule';
 import { AppointmentsModule } from './components/AppointmentsModule';
 import { BillingCashierModule } from './components/BillingCashierModule';
 import { PharmacyModule } from './components/PharmacyModule';
-import { SupplierPriceSyncPayload } from './components/PharmacyGoodsReceiptView';
 import { StockExcelImportPayload } from './utils/pharmacyExcelImport';
 import { MessagingModule } from './components/MessagingModule';
 import { UsersManagementModule } from './components/UsersManagementModule';
@@ -492,6 +491,9 @@ export default function App() {
     null
   );
   const [billingResetNonce, setBillingResetNonce] = useState<number>(0);
+  const [showWipeConfirm, setShowWipeConfirm] = useState<boolean>(false);
+  const [wipeInProgress, setWipeInProgress] = useState<boolean>(false);
+  const [wipeFeedback, setWipeFeedback] = useState<string | null>(null);
 
   // Fetch Admin-managed user accounts strictly when authenticated online as Administrator
   useEffect(() => {
@@ -2979,12 +2981,59 @@ export default function App() {
     setPharmacySuppliers((prev) => [...prev, supplier]);
   };
 
-  const handleCreateGoodsReceipt = (
-    receipt: GoodsReceipt,
-    createdBatches: MedicationBatch[],
-    supplierPriceUpdates: SupplierPriceSyncPayload[]
-  ) => {
+  const handleCreateGoodsReceipt = (receipt: GoodsReceipt) => {
+    // Save strictly as pending validation — stock and supplier prices are NOT modified until validated
     setGoodsReceipts((prev) => [receipt, ...prev]);
+  };
+
+  const handleValidateGoodsReceipt = (
+    receiptId: string,
+    validatedBy: string
+  ) => {
+    const target = goodsReceipts.find((r) => r.id === receiptId);
+    if (!target || target.status === 'Validé & Entré en stock') return;
+
+    const now = new Date();
+    const validatedAt = `${now.getFullYear()}-${String(
+      now.getMonth() + 1
+    ).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(
+      now.getHours()
+    ).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+    setGoodsReceipts((prev) =>
+      prev.map((r) =>
+        r.id === receiptId
+          ? {
+              ...r,
+              status: 'Validé & Entré en stock',
+              validatedAt,
+              validatedBy,
+            }
+          : r
+      )
+    );
+
+    const createdBatches: MedicationBatch[] = target.items.map((item, idx) => {
+      const cat = medicationCatalog.find((c) => c.id === item.catalogId);
+      return {
+        id: `MED-BR-${Date.now()}-${idx}`,
+        catalogId: item.catalogId,
+        codeCip: item.codeCip,
+        name: item.medicationName,
+        dci: item.dci,
+        formDosage: cat?.formDosage || 'Conditionnement standard',
+        category: cat?.category || 'Antibiotique',
+        batchNumber: item.batchNumber,
+        expiryDate: item.expiryDate,
+        stockQuantity: item.quantityReceived,
+        minThreshold: cat?.defaultMinThreshold || 20,
+        unitPrice: cat?.defaultUnitPrice || Math.round(item.purchasePrice * 1.35),
+        purchasePrice: item.purchasePrice,
+        supplierId: target.supplierId,
+        supplierName: target.supplierName,
+        storageLocation: item.storageLocation,
+      };
+    });
 
     // Merge received batches into stock (increment if same catalogId + batchNumber + storageLocation)
     setMedications((prev) => {
@@ -3015,29 +3064,29 @@ export default function App() {
     });
 
     // Update or add supplier-specific purchase prices on catalog items
-    if (supplierPriceUpdates.length > 0) {
+    if (target.syncSupplierPrice !== false) {
       setMedicationCatalog((prev) =>
         prev.map((cat) => {
-          const matchingUpdates = supplierPriceUpdates.filter(
-            (u) => u.catalogId === cat.id
+          const matchingItems = target.items.filter(
+            (item) => item.catalogId === cat.id
           );
-          if (matchingUpdates.length === 0) return cat;
+          if (matchingItems.length === 0) return cat;
           let nextSuppliers = [...(cat.suppliers || [])];
-          for (const upd of matchingUpdates) {
+          for (const item of matchingItems) {
             const idx = nextSuppliers.findIndex(
-              (s) => s.supplierId === upd.supplierId
+              (s) => s.supplierId === target.supplierId
             );
             if (idx > -1) {
               nextSuppliers[idx] = {
                 ...nextSuppliers[idx],
-                supplierName: upd.supplierName,
-                purchasePrice: upd.purchasePrice,
+                supplierName: target.supplierName,
+                purchasePrice: item.purchasePrice,
               };
             } else {
               nextSuppliers.push({
-                supplierId: upd.supplierId,
-                supplierName: upd.supplierName,
-                purchasePrice: upd.purchasePrice,
+                supplierId: target.supplierId,
+                supplierName: target.supplierName,
+                purchasePrice: item.purchasePrice,
               });
             }
           }
@@ -3045,6 +3094,12 @@ export default function App() {
         })
       );
     }
+  };
+
+  const handleDeleteGoodsReceipt = (receiptId: string) => {
+    const target = goodsReceipts.find((r) => r.id === receiptId);
+    if (!target || target.status === 'Validé & Entré en stock') return;
+    setGoodsReceipts((prev) => prev.filter((r) => r.id !== receiptId));
   };
 
   const handleCreateStockTransfer = (transfer: StockTransfer) => {
@@ -3466,37 +3521,63 @@ export default function App() {
     setThreads((prev) => [newThread, ...prev]);
   };
 
-  const handleResetDemo = () => {
-    if (!isAdmin) return;
-    localStorage.removeItem(STORAGE_KEY);
-    setPatients(INITIAL_PATIENTS);
-    setAdmissions(INITIAL_ADMISSIONS);
-    setAppointments(INITIAL_APPOINTMENTS);
-    setInvoices(INITIAL_INVOICES);
-    setReceipts(INITIAL_RECEIPTS);
-    setStorageLocations(INITIAL_STORAGE_LOCATIONS);
-    setMedicationCatalog(INITIAL_MEDICATION_CATALOG);
-    setPharmacySuppliers(INITIAL_PHARMACY_SUPPLIERS);
-    setGoodsReceipts(INITIAL_GOODS_RECEIPTS);
-    setStockTransfers(INITIAL_STOCK_TRANSFERS);
-    setServiceDotations([]);
-    setStockInventories(INITIAL_STOCK_INVENTORIES);
-    setMonthlyStockClosings(INITIAL_MONTHLY_STOCK_CLOSINGS);
-    setManualStockMovements([]);
-    setMedications(INITIAL_MEDICATIONS);
-    setPharmacyInvoices(INITIAL_PHARMACY_INVOICES);
-    setPharmacyReceipts(INITIAL_PHARMACY_RECEIPTS);
-    setPharmacyInsuranceBordereaux([]);
-    setDispensations(INITIAL_DISPENSATIONS);
-    setThreads(INITIAL_THREADS);
-    setMonthlyStats(INITIAL_MONTHLY_STATS);
-    setDocumentHeaderConfig(INITIAL_DOCUMENT_HEADER_CONFIG);
-    setPatientCounterConfig({ ...DEFAULT_PATIENT_COUNTER_CONFIG });
-    setHospitalServices(INITIAL_HOSPITAL_SERVICES);
-    setMedicalCatalogActs(MEDICAL_CATALOG_ACTS);
-    setMedicalActCategories(INITIAL_MEDICAL_ACT_CATEGORIES);
-    clearOfflineDirtyKeys();
-    setOfflinePendingCount(0);
+  const handleResetDemo = async () => {
+    if (!isAdmin || wipeInProgress) return;
+    setWipeInProgress(true);
+    setWipeFeedback(null);
+    try {
+      if (authSession?.token && !isOfflineSession && navigator.onLine) {
+        const res = await fetch('/api/data', {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${authSession.token}`,
+            'x-gcsante-client-id': clientIdRef.current,
+          },
+        });
+        if (!res.ok) {
+          const errMsg = await extractApiError(
+            res,
+            'Impossible de vider la base de données distante.'
+          );
+          setWipeFeedback(errMsg);
+          return;
+        }
+      }
+      localStorage.removeItem(STORAGE_KEY);
+      setPatients([]);
+      setInsuranceProviders([]);
+      setAdmissions([]);
+      setAppointments([]);
+      setInvoices([]);
+      setReceipts([]);
+      setStorageLocations([]);
+      setMedicationCatalog([]);
+      setPharmacySuppliers([]);
+      setGoodsReceipts([]);
+      setStockTransfers([]);
+      setServiceDotations([]);
+      setStockInventories([]);
+      setMonthlyStockClosings([]);
+      setManualStockMovements([]);
+      setMedications([]);
+      setPharmacyInvoices([]);
+      setPharmacyReceipts([]);
+      setPharmacyInsuranceBordereaux([]);
+      setDispensations([]);
+      setThreads([]);
+      setMonthlyStats([]);
+      setPractitioners([]);
+      setHospitalServices([]);
+      setMedicalCatalogActs([]);
+      setMedicalActCategories([]);
+      clearOfflineDirtyKeys();
+      setOfflinePendingCount(0);
+      setShowWipeConfirm(false);
+    } catch {
+      setWipeFeedback('Erreur réseau lors du vidage de la base de données.');
+    } finally {
+      setWipeInProgress(false);
+    }
   };
 
   const currentNav =
@@ -3757,12 +3838,15 @@ export default function App() {
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={handleResetDemo}
-                className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors whitespace-nowrap cursor-pointer"
-                title="Réinitialiser les données démo"
+                onClick={() => {
+                  setWipeFeedback(null);
+                  setShowWipeConfirm(true);
+                }}
+                className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium text-rose-300 bg-slate-800 hover:bg-rose-900/70 hover:text-white rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                title="Vider toutes les données opérationnelles et la base de données"
               >
                 <RotateCcw className="w-3 h-3 shrink-0" />
-                Réinit.
+                Vider BD
               </button>
               <button
                 type="button"
@@ -4247,6 +4331,8 @@ export default function App() {
               onAddStorageLocation={handleAddStorageLocation}
               onAddPharmacySupplier={handleAddPharmacySupplier}
               onCreateGoodsReceipt={handleCreateGoodsReceipt}
+              onValidateGoodsReceipt={handleValidateGoodsReceipt}
+              onDeleteGoodsReceipt={handleDeleteGoodsReceipt}
               onCreateStockTransfer={handleCreateStockTransfer}
               onCreateServiceDotation={handleCreateServiceDotation}
               onCancelServiceDotation={handleCancelServiceDotation}
@@ -4331,6 +4417,62 @@ export default function App() {
         </main>
       </div>
       <OfflineIndicator pendingCount={offlinePendingCount} />
+      {showWipeConfirm && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmer le vidage de la base de données"
+        >
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Vider toutes les données ?
+                </h2>
+                <p className="text-xs text-slate-600 mt-1">
+                  Cette action supprime définitivement tous les patients, admissions, factures, reçus, services, actes, médicaments, stocks, bons de réception, mouvements, dotations et clôtures — en local et dans la base de données Supabase.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={wipeInProgress}
+                onClick={() => setShowWipeConfirm(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+              Les comptes utilisateurs, l’identifiant administrateur, l’en-tête officiel des documents et le compteur dossier sont conservés.
+            </p>
+            {wipeFeedback && (
+              <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                {wipeFeedback}
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={wipeInProgress}
+                onClick={() => setShowWipeConfirm(false)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={wipeInProgress}
+                onClick={() => void handleResetDemo()}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                {wipeInProgress ? 'Suppression...' : 'Confirmer et vider la BD'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

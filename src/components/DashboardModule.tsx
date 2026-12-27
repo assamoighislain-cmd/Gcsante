@@ -43,9 +43,32 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   );
   const [chartMetric, setChartMetric] = useState<'activity' | 'finance'>('activity');
 
+  const emptyMonthStat: MonthlyActivityStat = {
+    monthKey: selectedMonthKey,
+    monthLabel: selectedMonthKey,
+    monthShort: selectedMonthKey,
+    consultations: 0,
+    admissions: 0,
+    onlineBookings: 0,
+    revenueTotal: 0,
+    cashCollected: 0,
+    pharmacyDispensations: 0,
+    bedOccupancyRate: 0,
+    byDepartment: {
+      medecineGenerale: 0,
+      pediatrie: 0,
+      gynecoObstetrique: 0,
+      cardiologie: 0,
+      laboratoireImagerie: 0,
+    },
+  };
   const selectedIndex = monthlyStats.findIndex((m) => m.monthKey === selectedMonthKey);
-  const currentMonth = monthlyStats[selectedIndex] || monthlyStats[monthlyStats.length - 1];
-  const prevMonth = selectedIndex > 0 ? monthlyStats[selectedIndex - 1] : currentMonth;
+  const currentMonth =
+    monthlyStats[selectedIndex] ||
+    monthlyStats[monthlyStats.length - 1] ||
+    emptyMonthStat;
+  const prevMonth =
+    selectedIndex > 0 ? monthlyStats[selectedIndex - 1] : currentMonth;
 
   const calcDelta = (curr: number, prev: number) => {
     if (!prev) return '+0.0%';
