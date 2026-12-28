@@ -47,9 +47,11 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
   const [selectedDoctorName, setSelectedDoctorName] = useState<string>(
     () => activePractitioners[0]?.name || practitioners[0]?.name || ''
   );
-  const [date, setDate] = useState('2026-11-03');
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [time, setTime] = useState('14:00');
   const [channel, setChannel] = useState<Appointment['channel']>('Portail en ligne');
+  const [isBillable, setIsBillable] = useState<boolean>(true);
+  const [customFee, setCustomFee] = useState<string>('');
   const [reason, setReason] = useState('');
   const [bookingFeedback, setBookingFeedback] = useState<string | null>(null);
 
@@ -66,18 +68,29 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
     (app) => doctorFilter === 'ALL' || app.doctorName === doctorFilter
   );
 
+  const selectedDoctorObj =
+    activePractitioners.find((d) => d.name === selectedDoctorName) ||
+    activePractitioners[0] ||
+    practitioners.find((d) => d.name === selectedDoctorName) ||
+    practitioners[0];
+
+  const defaultFee = selectedDoctorObj
+    ? selectedDoctorObj.specialty === 'Médecine Générale'
+      ? 10000
+      : 15000
+    : 0;
+
   const handleBookAppointment = (e: React.FormEvent) => {
     e.preventDefault();
-    const pat = patients.find((p) => p.id === selectedPatientId);
-    const doc =
-      activePractitioners.find((d) => d.name === selectedDoctorName) ||
-      activePractitioners[0] ||
-      practitioners.find((d) => d.name === selectedDoctorName) ||
-      practitioners[0];
+    const pat = patients.find((p) => p.id === selectedPatientId) || patients[0];
+    const doc = selectedDoctorObj;
     if (!pat || !doc || !reason.trim()) return;
 
     const nextNum = 4414 + appointments.length;
-    const fee = doc.specialty === 'Médecine Générale' ? 10000 : 15000;
+    const parsedFee =
+      customFee.trim() !== '' ? Math.max(0, Number(customFee) || 0) : defaultFee;
+    const finalIsBillable = isBillable && parsedFee > 0;
+    const finalFee = finalIsBillable ? parsedFee : 0;
 
     const newApp: Appointment = {
       id: `RDV-2026-${nextNum}`,
@@ -92,13 +105,18 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
       channel,
       reason: reason.trim(),
       status: 'Confirmé',
-      fee,
+      fee: finalFee,
+      isBillable: finalIsBillable,
     };
 
     onAddAppointment(newApp);
     setReason('');
+    setCustomFee('');
+    setIsBillable(true);
     setBookingFeedback(
-      `Rendez-vous ${newApp.id} confirmé pour ${pat.fullName} le ${date} à ${time}.`
+      `Rendez-vous ${newApp.id} confirmé (${
+        finalIsBillable ? formatCFA(finalFee) : 'Non payant'
+      }) pour ${pat.fullName} le ${date} à ${time}.`
     );
     setTimeout(() => setBookingFeedback(null), 4000);
   };
@@ -167,11 +185,15 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
                 onChange={(e) => setSelectedPatientId(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
               >
-                {patients.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.fullName} ({p.id} · {p.phone})
-                  </option>
-                ))}
+                {patients.length === 0 ? (
+                  <option value="">Aucun patient enregistré</option>
+                ) : (
+                  patients.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.fullName} ({p.id} · {p.phone})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -254,6 +276,59 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
               </div>
             </div>
 
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-700">
+                Facturation du rendez-vous
+              </label>
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setIsBillable(true)}
+                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    isBillable
+                      ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Payant
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBillable(false);
+                    setCustomFee('');
+                  }}
+                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                    !isBillable
+                      ? 'bg-white text-teal-800 shadow-xs font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Non payant (Gratuit)
+                </button>
+              </div>
+              {isBillable ? (
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-1">
+                    Montant (FCFA) — laisser vide pour {formatCFA(defaultFee)}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={customFee}
+                    onChange={(e) => setCustomFee(e.target.value)}
+                    placeholder={String(defaultFee)}
+                    className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+              ) : (
+                <p className="text-[11px] text-teal-800 bg-teal-50 border border-teal-200 rounded-lg px-2.5 py-1.5">
+                  Ce rendez-vous est gratuit et ne nécessite pas de passage en caisse.
+                </p>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Motif de la consultation *
@@ -304,65 +379,83 @@ export const AppointmentsModule: React.FC<AppointmentsModuleProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs">
-                {filteredAppointments.map((app) => (
-                  <tr key={app.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3.5 px-4 font-mono tabular-nums whitespace-nowrap">
-                      <div className="font-bold text-slate-900">{app.time}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {app.date} · {app.id}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">{app.patientName}</div>
-                      <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                        {app.patientPhone} · {app.channel}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-medium text-slate-900">
-                        {app.doctorName} · <span className="text-teal-700">{app.specialty}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-600 mt-0.5">{app.reason}</div>
-                    </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <select
-                        value={app.status}
-                        onChange={(e) =>
-                          onUpdateAppointmentStatus(
-                            app.id,
-                            e.target.value as Appointment['status']
-                          )
-                        }
-                        className={`px-2.5 py-1 text-xs font-medium border rounded-md cursor-pointer ${
-                          app.status === 'En consultation'
-                            ? 'border-teal-600 text-teal-800 bg-teal-50/60'
-                            : app.status === 'Salle d\'attente'
-                            ? 'border-amber-500 text-amber-800 bg-amber-50/60'
-                            : app.status === 'Terminé'
-                            ? 'border-emerald-600 text-emerald-800 bg-emerald-50/60'
-                            : 'border-slate-300 text-slate-700 bg-white'
-                        }`}
-                      >
-                        <option value="Confirmé">Confirmé</option>
-                        <option value="Salle d'attente">Salle d’attente</option>
-                        <option value="En consultation">En consultation</option>
-                        <option value="Terminé">Terminé</option>
-                        <option value="Annulé">Annulé</option>
-                      </select>
-                    </td>
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <button
-                        onClick={() =>
-                          onNavigateWithPatient('billing_cashier', app.patientId)
-                        }
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-md transition-colors cursor-pointer"
-                      >
-                        <Receipt className="w-3.5 h-3.5" />
-                        Facturer ({formatCFA(app.fee)})
-                      </button>
+                {filteredAppointments.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="py-10 px-4 text-center text-xs text-slate-500"
+                    >
+                      Aucun rendez-vous programmé pour le moment.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredAppointments.map((app) => (
+                    <tr key={app.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3.5 px-4 font-mono tabular-nums whitespace-nowrap">
+                        <div className="font-bold text-slate-900">{app.time}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {app.date} · {app.id}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-semibold text-slate-900">{app.patientName}</div>
+                        <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                          {app.patientPhone} · {app.channel}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-medium text-slate-900">
+                          {app.doctorName} · <span className="text-teal-700">{app.specialty}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-0.5">{app.reason}</div>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <select
+                          value={app.status}
+                          onChange={(e) =>
+                            onUpdateAppointmentStatus(
+                              app.id,
+                              e.target.value as Appointment['status']
+                            )
+                          }
+                          className={`px-2.5 py-1 text-xs font-medium border rounded-md cursor-pointer ${
+                            app.status === 'En consultation'
+                              ? 'border-teal-600 text-teal-800 bg-teal-50/60'
+                              : app.status === 'Salle d\'attente'
+                              ? 'border-amber-500 text-amber-800 bg-amber-50/60'
+                              : app.status === 'Terminé'
+                              ? 'border-emerald-600 text-emerald-800 bg-emerald-50/60'
+                              : 'border-slate-300 text-slate-700 bg-white'
+                          }`}
+                        >
+                          <option value="Confirmé">Confirmé</option>
+                          <option value="Salle d'attente">Salle d’attente</option>
+                          <option value="En consultation">En consultation</option>
+                          <option value="Terminé">Terminé</option>
+                          <option value="Annulé">Annulé</option>
+                        </select>
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        {app.isBillable === false || app.fee <= 0 ? (
+                          <span className="inline-flex items-center px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-md">
+                            Non payant (Gratuit)
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onNavigateWithPatient('billing_cashier', app.patientId)
+                            }
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-md transition-colors cursor-pointer"
+                          >
+                            <Receipt className="w-3.5 h-3.5" />
+                            Facturer ({formatCFA(app.fee)})
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

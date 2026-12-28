@@ -2633,6 +2633,79 @@ export default function App() {
     );
   };
 
+  const handleCancelInvoice = (
+    invoiceId: string,
+    cancelledBy: string,
+    reason: string
+  ) => {
+    const target = invoices.find(
+      (inv) =>
+        inv.id === invoiceId &&
+        (inv.status === 'En attente caisse' || inv.status === 'Payée')
+    );
+    if (!target) return;
+
+    const wasPaid = target.status === 'Payée';
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const finalReason = reason.trim() || 'Annulation en caisse';
+
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId
+          ? {
+              ...inv,
+              status: 'Annulée',
+              cancelledAt: nowStr,
+              cancelledBy,
+              cancellationReason: finalReason,
+            }
+          : inv
+      )
+    );
+
+    if (wasPaid) {
+      const linkedReceipt = receipts.find(
+        (rec) => rec.invoiceId === invoiceId || (target.receiptId && rec.id === target.receiptId)
+      );
+      setReceipts((prev) =>
+        prev.map((rec) =>
+          rec.invoiceId === invoiceId || (target.receiptId && rec.id === target.receiptId)
+            ? {
+                ...rec,
+                status: 'Annulé',
+                cancelledAt: nowStr,
+                cancelledBy,
+                cancellationReason: finalReason,
+              }
+            : rec
+        )
+      );
+      const amountToDeduct = linkedReceipt ? linkedReceipt.amountDue : target.patientPayable;
+      setMonthlyStats((prev) =>
+        prev.map((m, idx) =>
+          idx === prev.length - 1
+            ? {
+                ...m,
+                revenueTotal: Math.max(0, m.revenueTotal - target.subtotal),
+                cashCollected: Math.max(0, m.cashCollected - amountToDeduct),
+              }
+            : m
+        )
+      );
+    } else {
+      setMonthlyStats((prev) =>
+        prev.map((m, idx) =>
+          idx === prev.length - 1
+            ? {
+                ...m,
+                revenueTotal: Math.max(0, m.revenueTotal - target.subtotal),
+              }
+            : m
+        )
+      );
+    }
+  };
+
   // Pharmacy Entity 1 (Service Facturation des Médicaments) & Entity 2 (Service Caisse Pharmacie)
   const handleSaveDraftPharmacyInvoice = (invoice: PharmacyInvoice) => {
     const draftInvoice: PharmacyInvoice = {
@@ -4283,6 +4356,7 @@ export default function App() {
                 onClearPreselectedPatient={() => setPreselectedPatientId(null)}
                 onCreateInvoice={handleCreateInvoice}
                 onProcessPayment={handleProcessPayment}
+                onCancelInvoice={handleCancelInvoice}
               />
             )}
 

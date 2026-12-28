@@ -252,6 +252,7 @@ export interface Appointment {
   reason: string;
   status: 'Confirmé' | 'Salle d\'attente' | 'En consultation' | 'Terminé' | 'Annulé';
   fee: number;
+  isBillable?: boolean;
 }
 
 export type MedicalActCategory = string;
@@ -282,8 +283,11 @@ export interface Invoice {
   insuranceCoverageRate: number;
   insuranceAmount: number;
   patientPayable: number;
-  status: 'En attente caisse' | 'Payée';
+  status: 'En attente caisse' | 'Payée' | 'Annulée';
   receiptId?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancellationReason?: string;
 }
 
 export interface Receipt {
@@ -299,6 +303,10 @@ export interface Receipt {
   cashierName: string;
   referenceCode: string;
   itemsSummary: string;
+  status?: 'Valide' | 'Annulé';
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancellationReason?: string;
 }
 
 export type MedicationCategory =

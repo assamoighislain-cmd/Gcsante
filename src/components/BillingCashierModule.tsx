@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  Ban,
   Banknote,
   CheckCircle2,
   ChevronDown,
@@ -60,6 +62,7 @@ interface BillingCashierModuleProps {
   onClearPreselectedPatient?: () => void;
   onCreateInvoice: (invoice: Invoice) => void;
   onProcessPayment: (invoiceId: string, receipt: Receipt) => void;
+  onCancelInvoice?: (invoiceId: string, cancelledBy: string, reason: string) => void;
 }
 
 export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
@@ -82,6 +85,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   onClearPreselectedPatient,
   onCreateInvoice,
   onProcessPayment,
+  onCancelInvoice,
 }) => {
   const [showActsModal, setShowActsModal] = useState(false);
   const [actsModalInitialLabel, setActsModalInitialLabel] = useState('');
@@ -151,6 +155,63 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   const [selectedReceiptId, setSelectedReceiptId] = useState<string>(
     receipts[0]?.id || ''
   );
+
+  // Invoice cancellation & registry filter state
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<
+    'all' | 'pending' | 'paid' | 'cancelled'
+  >('all');
+  const [cancelTargetInvoice, setCancelTargetInvoice] = useState<Invoice | null>(
+    null
+  );
+  const [cancelReason, setCancelReason] = useState<string>('');
+  const [cashierNotice, setCashierNotice] = useState<string | null>(null);
+
+  const paidInvoicesCount = invoices.filter((i) => i.status === 'Payée').length;
+  const cancelledInvoicesCount = invoices.filter(
+    (i) => i.status === 'Annulée'
+  ).length;
+  const filteredRegistryInvoices = invoices.filter((inv) => {
+    if (invoiceStatusFilter === 'pending') return inv.status === 'En attente caisse';
+    if (invoiceStatusFilter === 'paid') return inv.status === 'Payée';
+    if (invoiceStatusFilter === 'cancelled') return inv.status === 'Annulée';
+    return true;
+  });
+
+  const handleOpenCancelInvoiceModal = (inv: Invoice) => {
+    setCancelTargetInvoice(inv);
+    setCancelReason('');
+  };
+
+  const handleConfirmCancelInvoice = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTargetInvoice || !onCancelInvoice) return;
+    const target = cancelTargetInvoice;
+    const reasonText = cancelReason.trim() || 'Annulation en caisse';
+    const cancelledBy = `${activeUser.fullName} (${activeUser.counterLabel})`;
+    onCancelInvoice(target.id, cancelledBy, reasonText);
+
+    const noticeMsg =
+      target.status === 'Payée'
+        ? `Facture N° ${target.id} (${target.patientName}) annulée. Le reçu associé${
+            target.receiptId ? ` (${target.receiptId})` : ''
+          } est désormais marqué Annulé.`
+        : `Facture N° ${target.id} (${target.patientName}) annulée et retirée de la file d’attente de la Caisse.`;
+
+    if (activeSubTab === 'caisse') {
+      setCashierNotice(noticeMsg);
+    } else {
+      setBillingNotice(noticeMsg);
+    }
+
+    if (selectedPendingId === target.id) {
+      const nextPending = pendingInvoices.find((i) => i.id !== target.id);
+      setSelectedPendingId(nextPending?.id || '');
+      setAmountReceived(nextPending?.patientPayable || 0);
+    }
+
+    setCancelTargetInvoice(null);
+    setCancelReason('');
+  };
 
   useEffect(() => {
     if (billingResetNonce > 0 && activeSubTab !== 'caisse') {
@@ -1113,14 +1174,37 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
           {/* Registry of Emitted Medical Acts Invoices */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-xs font-bold text-slate-900">
                   Factures d’Actes émises par le Bureau d’entrée ({invoices.length})
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Suivi des factures transmises au Service Caisse du Bureau d’entrée pour règlement
+                  Suivi des factures transmises au Service Caisse du Bureau d’entrée pour règlement ou annulation
                 </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `Toutes (${invoices.length})` },
+                    { id: 'pending', label: `En attente (${pendingInvoices.length})` },
+                    { id: 'paid', label: `Payées (${paidInvoicesCount})` },
+                    { id: 'cancelled', label: `Annulées (${cancelledInvoicesCount})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setInvoiceStatusFilter(tab.id)}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                      invoiceStatusFilter === tab.id
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
             <div className="overflow-x-auto">
@@ -1133,53 +1217,124 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                     <th className="py-2.5 px-4">Actes facturés</th>
                     <th className="py-2.5 px-4 text-right">Net Patient</th>
                     <th className="py-2.5 px-4 text-right">Statut Caisse</th>
+                    <th className="py-2.5 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {invoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-slate-50/60">
-                      <td className="py-2.5 px-4 font-mono tabular-nums whitespace-nowrap">
-                        <div className="font-bold text-teal-800">{inv.id}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {inv.createdAt}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <div className="font-semibold text-slate-900">
-                          {inv.patientName}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-500">
-                          {inv.patientId}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-700">
-                        {inv.doctorName || (
-                          <span className="text-slate-400 italic">Non spécifié</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        {inv.items.map((it, idx) => (
-                          <div key={idx} className="text-[11px] text-slate-700">
-                            <strong>{it.quantity}x</strong> {it.label}
-                          </div>
-                        ))}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono font-bold tabular-nums text-slate-900">
-                        {formatCFA(inv.patientPayable)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        {inv.status === 'En attente caisse' ? (
-                          <span className="text-amber-700 font-semibold">
-                            En attente Caisse
-                          </span>
-                        ) : (
-                          <span className="text-emerald-700 font-semibold">
-                            Payée ({inv.receiptId})
-                          </span>
-                        )}
+                  {filteredRegistryInvoices.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-xs text-slate-500">
+                        Aucune facture ne correspond à ce filtre.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredRegistryInvoices.map((inv) => {
+                      const isCancelled = inv.status === 'Annulée';
+                      return (
+                        <tr
+                          key={inv.id}
+                          className={
+                            isCancelled
+                              ? 'bg-red-50/30 text-slate-500'
+                              : 'hover:bg-slate-50/60'
+                          }
+                        >
+                          <td className="py-2.5 px-4 font-mono tabular-nums whitespace-nowrap">
+                            <div
+                              className={`font-bold ${
+                                isCancelled
+                                  ? 'text-red-700 line-through'
+                                  : 'text-teal-800'
+                              }`}
+                            >
+                              {inv.id}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {inv.createdAt}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div
+                              className={`font-semibold ${
+                                isCancelled ? 'text-slate-600' : 'text-slate-900'
+                              }`}
+                            >
+                              {inv.patientName}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-500">
+                              {inv.patientId}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-700">
+                            {inv.doctorName || (
+                              <span className="text-slate-400 italic">
+                                Non spécifié
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            {inv.items.map((it, idx) => (
+                              <div key={idx} className="text-[11px] text-slate-700">
+                                <strong>{it.quantity}x</strong> {it.label}
+                              </div>
+                            ))}
+                          </td>
+                          <td
+                            className={`py-2.5 px-4 text-right font-mono font-bold tabular-nums ${
+                              isCancelled
+                                ? 'text-slate-400 line-through'
+                                : 'text-slate-900'
+                            }`}
+                          >
+                            {formatCFA(inv.patientPayable)}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            {inv.status === 'En attente caisse' ? (
+                              <span className="text-amber-700 font-semibold">
+                                En attente Caisse
+                              </span>
+                            ) : inv.status === 'Payée' ? (
+                              <span className="text-emerald-700 font-semibold">
+                                Payée ({inv.receiptId})
+                              </span>
+                            ) : (
+                              <div className="text-right space-y-0.5">
+                                <span className="text-red-700 font-semibold">
+                                  Annulée
+                                </span>
+                                {inv.cancelledAt && (
+                                  <div className="text-[10px] text-slate-500 font-mono">
+                                    {inv.cancelledAt}
+                                  </div>
+                                )}
+                                {inv.cancellationReason && (
+                                  <div className="text-[10px] text-red-600 max-w-[200px] truncate ml-auto">
+                                    {inv.cancellationReason}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            {!isCancelled && onCancelInvoice ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCancelInvoiceModal(inv)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Ban className="w-3 h-3" />
+                                Annuler
+                              </button>
+                            ) : (
+                              <span className="text-[10px] text-slate-400 italic">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1190,6 +1345,22 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
       {/* SERVICE 2 : CAISSE BUREAU D'ENTRÉE (ENCAISSEMENT & REÇUS — SANS FACTURATION) */}
       {activeSubTab === 'caisse' && (
         <div className="space-y-8">
+          {cashierNotice && (
+            <div className="px-4 py-3 bg-teal-50 border border-teal-200 rounded-xl flex items-center justify-between gap-4 text-xs text-teal-950 no-print">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
+                <span className="font-medium">{cashierNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCashierNotice(null)}
+                className="text-teal-800 hover:text-teal-950 font-semibold shrink-0 cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Queue of Patients with Pending Invoices */}
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1433,17 +1604,31 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-4">
+                <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs text-slate-500">
                     Caissier(ère) : <strong>{cashierName}</strong>
                   </div>
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <Banknote className="w-4 h-4" />
-                    Valider l’encaissement & Émettre le Reçu automatisé
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {onCancelInvoice && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenCancelInvoiceModal(activePendingInvoice)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Ban className="w-4 h-4" />
+                        Annuler la facture
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Banknote className="w-4 h-4" />
+                      Valider l’encaissement & Émettre le Reçu automatisé
+                    </button>
+                  </div>
                 </div>
               </form>
             ) : (
@@ -1466,43 +1651,78 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
               </div>
 
             <div className="divide-y divide-slate-200 max-h-[600px] overflow-y-auto">
-              {receipts.map((rec) => {
-                const isSelected = selectedReceipt?.id === rec.id;
-                return (
-                  <button
-                    key={rec.id}
-                    type="button"
-                    onClick={() => setSelectedReceiptId(rec.id)}
-                    className={`w-full text-left p-4 transition-colors cursor-pointer flex items-start justify-between gap-3 ${
-                      isSelected ? 'bg-teal-50/70' : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono font-bold text-teal-800 tabular-nums">
-                          {rec.id}
-                        </span>
-                        <span className="text-xs text-slate-500 font-mono">
-                          · Facture {rec.invoiceId}
-                        </span>
+              {receipts.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  Aucun reçu émis pour le moment.
+                </div>
+              ) : (
+                receipts.map((rec) => {
+                  const isSelected = selectedReceipt?.id === rec.id;
+                  const linked = invoices.find((inv) => inv.id === rec.invoiceId);
+                  const isRecCancelled =
+                    rec.status === 'Annulé' || linked?.status === 'Annulée';
+                  return (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      onClick={() => setSelectedReceiptId(rec.id)}
+                      className={`w-full text-left p-4 transition-colors cursor-pointer flex items-start justify-between gap-3 ${
+                        isSelected
+                          ? isRecCancelled
+                            ? 'bg-red-50/70'
+                            : 'bg-teal-50/70'
+                          : isRecCancelled
+                          ? 'bg-red-50/20 hover:bg-red-50/40'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-xs font-mono font-bold tabular-nums ${
+                              isRecCancelled
+                                ? 'text-red-700 line-through'
+                                : 'text-teal-800'
+                            }`}
+                          >
+                            {rec.id}
+                          </span>
+                          <span className="text-xs text-slate-500 font-mono">
+                            · Facture {rec.invoiceId}
+                          </span>
+                        </div>
+                        <p className="text-sm font-bold text-slate-900 mt-1">
+                          {rec.patientName}
+                        </p>
+                        <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                          {rec.paidAt} · {rec.paymentMethod}
+                        </p>
                       </div>
-                      <p className="text-sm font-bold text-slate-900 mt-1">
-                        {rec.patientName}
-                      </p>
-                      <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                        {rec.paidAt} · {rec.paymentMethod}
-                      </p>
-                    </div>
 
-                    <div className="text-right shrink-0">
-                      <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
-                        {formatCFA(rec.amountDue)}
-                      </span>
-                      <p className="text-[11px] text-slate-500 mt-0.5">Acquitté</p>
-                    </div>
-                  </button>
-                );
-              })}
+                      <div className="text-right shrink-0">
+                        <span
+                          className={`text-sm font-bold font-mono tabular-nums ${
+                            isRecCancelled
+                              ? 'text-slate-400 line-through'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {formatCFA(rec.amountDue)}
+                        </span>
+                        <p
+                          className={`text-[11px] mt-0.5 ${
+                            isRecCancelled
+                              ? 'text-red-700 font-semibold'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {isRecCancelled ? 'Annulé' : 'Acquitté'}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 
@@ -1512,6 +1732,9 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
               const linkedInvoice = invoices.find(
                 (inv) => inv.id === selectedReceipt.invoiceId
               );
+              const isSelectedReceiptCancelled =
+                selectedReceipt.status === 'Annulé' ||
+                linkedInvoice?.status === 'Annulée';
               const ticketHeaderConfig: DocumentHeaderConfig = {
                 ...documentHeaderConfig,
                 layout: {
@@ -1526,25 +1749,52 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
               return (
                 <>
                   <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-2 no-print">
-                    <div className="flex items-center gap-2 text-xs text-emerald-800 font-medium">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div
+                      className={`flex items-center gap-2 text-xs font-medium ${
+                        isSelectedReceiptCancelled
+                          ? 'text-red-700'
+                          : 'text-emerald-800'
+                      }`}
+                    >
+                      {isSelectedReceiptCancelled ? (
+                        <Ban className="w-4 h-4 text-red-600 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      )}
                       <span>
                         Ticket 80 mm :{' '}
                         <strong className="font-mono">
                           {selectedReceipt.id}
                         </strong>
+                        {isSelectedReceiptCancelled ? ' (Annulé)' : ''}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        printThermalTicket80mm(documentHeaderConfig)
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5 shrink-0" />
-                      Imprimer Ticket 80 mm
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isSelectedReceiptCancelled &&
+                        linkedInvoice &&
+                        onCancelInvoice && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenCancelInvoiceModal(linkedInvoice)
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5 shrink-0" />
+                            Annuler la facture
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          printThermalTicket80mm(documentHeaderConfig)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 shrink-0" />
+                        Imprimer Ticket 80 mm
+                      </button>
+                    </div>
                   </div>
 
                   <div className="bg-slate-100/80 border border-slate-200 rounded-xl py-6 px-4 flex justify-center print:bg-white print:border-0 print:p-0">
@@ -1560,6 +1810,30 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                         documentTitle={`TICKET REÇU ${selectedReceipt.id}`}
                         documentDateLabel={`Le ${selectedReceipt.paidAt}`}
                       />
+
+                      {isSelectedReceiptCancelled && (
+                        <div className="border-2 border-dashed border-red-600 bg-red-50 px-2.5 py-2 text-center space-y-0.5 text-[10px]">
+                          <p className="font-bold uppercase tracking-wider text-red-700">
+                            FACTURE & REÇU ANNULÉS
+                          </p>
+                          {(selectedReceipt.cancelledAt ||
+                            linkedInvoice?.cancelledAt) && (
+                            <p className="font-mono text-red-700">
+                              Le{' '}
+                              {selectedReceipt.cancelledAt ||
+                                linkedInvoice?.cancelledAt}
+                            </p>
+                          )}
+                          {(selectedReceipt.cancellationReason ||
+                            linkedInvoice?.cancellationReason) && (
+                            <p className="text-red-800">
+                              Motif :{' '}
+                              {selectedReceipt.cancellationReason ||
+                                linkedInvoice?.cancellationReason}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       <div className="space-y-1 font-mono text-[10px]">
                         <div className="flex justify-between gap-2">
@@ -1797,6 +2071,98 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
           setActQuantity(1);
         }}
       />
+
+      {/* Inline Invoice Cancellation Confirmation Modal */}
+      {cancelTargetInvoice && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+          <form
+            onSubmit={handleConfirmCancelInvoice}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-red-50/60">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Annuler la facture {cancelTargetInvoice.id} ?
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {cancelTargetInvoice.patientName} ·{' '}
+                    <span className="font-mono font-semibold">
+                      {formatCFA(cancelTargetInvoice.patientPayable)}
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancelTargetInvoice(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-700 leading-relaxed">
+                {cancelTargetInvoice.status === 'Payée' ? (
+                  <>
+                    Cette facture a déjà été encaissée
+                    {cancelTargetInvoice.receiptId
+                      ? ` (reçu ${cancelTargetInvoice.receiptId})`
+                      : ''}
+                    . Son annulation passera la facture au statut{' '}
+                    <strong>Annulée</strong>, marquera le reçu associé comme{' '}
+                    <strong>Annulé</strong> et déduira le montant des recettes
+                    et encaissements du mois.
+                  </>
+                ) : (
+                  <>
+                    Cette facture est actuellement en attente de règlement. Son
+                    annulation la passera au statut <strong>Annulée</strong> et
+                    la retirera immédiatement de la file d’attente de la Caisse.
+                  </>
+                )}
+              </p>
+
+              <div>
+                <label
+                  htmlFor="cancel-invoice-reason"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Motif d’annulation (optionnel)
+                </label>
+                <textarea
+                  id="cancel-invoice-reason"
+                  rows={2}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="Ex. : Erreur de facturation, doublon, désistement du patient..."
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCancelTargetInvoice(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Conserver la facture
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+              >
+                <Ban className="w-3.5 h-3.5" />
+                Confirmer l’annulation
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
