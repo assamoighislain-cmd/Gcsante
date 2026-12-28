@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  FileDown,
   FilePlus,
   FileSpreadsheet,
   FileText,
@@ -82,6 +83,7 @@ import { PharmacyPriceTypesView } from './PharmacyPriceTypesView';
 import { PharmacyInsuranceBordereauView } from './PharmacyInsuranceBordereauView';
 import { PharmacyServiceDotationsView } from './PharmacyServiceDotationsView';
 import { CashierSessionPanel } from './CashierSessionPanel';
+import { exportPharmacyInvoicesPdf } from '../utils/billingPdfExport';
 import { StockExcelImportPayload } from '../utils/pharmacyExcelImport';
 import {
   printThermalTicket80mm,
@@ -139,6 +141,11 @@ interface PharmacyModuleProps {
   onDeletePharmacyInvoice: (invoiceId: string) => void;
   onCancelPharmacyInvoice: (
     invoiceId: string,
+    cancelledBy: string,
+    reason: string
+  ) => void;
+  onCancelPharmacyReceipt?: (
+    receiptId: string,
     cancelledBy: string,
     reason: string
   ) => void;
@@ -210,6 +217,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   onValidatePharmacyInvoice,
   onDeletePharmacyInvoice,
   onCancelPharmacyInvoice,
+  onCancelPharmacyReceipt,
   onSettlePharmacyInvoice,
   onCreateInsuranceBordereau,
   onRecordInsuranceBordereauPayment,
@@ -354,6 +362,10 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   const [cashierScanNotice, setCashierScanNotice] = useState<string | null>(
     null
   );
+  const [cashierNotice, setCashierNotice] = useState<string | null>(null);
+  const [cancelTargetReceipt, setCancelTargetReceipt] =
+    useState<PharmacyReceipt | null>(null);
+  const [cancelReceiptReason, setCancelReceiptReason] = useState<string>('');
 
   const [billPrescriber, setBillPrescriber] = useState<string>('');
   const [prescriberSearchInput, setPrescriberSearchInput] = useState<string>('');
@@ -1269,6 +1281,34 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
     } else {
       setFacturationNotice(cancelMsg);
     }
+  };
+
+  const handleOpenCancelReceiptModal = (rec: PharmacyReceipt) => {
+    setCancelTargetReceipt(rec);
+    setCancelReceiptReason('');
+  };
+
+  const handleConfirmCancelReceipt = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTargetReceipt || !onCancelPharmacyReceipt) return;
+    const target = cancelTargetReceipt;
+    const reasonText =
+      cancelReceiptReason.trim() || 'Annulation du reçu en caisse';
+    const cancelledBy = `${activeUser.fullName} (${activeUser.counterLabel})`;
+    onCancelPharmacyReceipt(target.id, cancelledBy, reasonText);
+
+    setCashierNotice(
+      `Reçu ${target.id} (${target.patientName}) annulé. La facture ${target.pharmacyInvoiceId} repasse en attente de règlement et le stock a été réintégré.`
+    );
+    setSelectedPendingInvoiceId(target.pharmacyInvoiceId);
+    const linkedInv = pharmacyInvoices.find(
+      (inv) => inv.id === target.pharmacyInvoiceId
+    );
+    if (linkedInv) {
+      setCashierAmountReceived(linkedInv.patientPayable);
+    }
+    setCancelTargetReceipt(null);
+    setCancelReceiptReason('');
   };
 
   // ============================================================================
@@ -2247,6 +2287,42 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                         }`}
                       >
                         Annulées ({cancelledPharmacyInvoicesCount})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={filteredFacturationInvoices.length === 0}
+                        onClick={() => {
+                          const statusLabel =
+                            invoiceJournalStatusFilter === 'DRAFT'
+                              ? 'Non validees'
+                              : invoiceJournalStatusFilter === 'PENDING'
+                              ? 'En attente Caisse'
+                              : invoiceJournalStatusFilter === 'PAID'
+                              ? 'Payees & Delivrees'
+                              : invoiceJournalStatusFilter === 'CANCELLED'
+                              ? 'Annulees'
+                              : 'Toutes';
+                          const periodLabel =
+                            invoiceJournalDateFrom || invoiceJournalDateTo
+                              ? `${invoiceJournalDateFrom || 'Debut'} au ${
+                                  invoiceJournalDateTo || "Aujourd'hui"
+                                }`
+                              : 'Toutes periodes';
+                          exportPharmacyInvoicesPdf(
+                            filteredFacturationInvoices,
+                            documentHeaderConfig,
+                            {
+                              statusLabel,
+                              periodLabel,
+                              searchQuery:
+                                invoiceJournalSearch.trim() || undefined,
+                            }
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 ml-1 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-md whitespace-nowrap cursor-pointer"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        Exporter PDF
                       </button>
                     </div>
                   </div>
@@ -3545,7 +3621,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                   changeReturned: rec.changeReturned,
                   paidAt: rec.paidAt,
                   itemsSummary: rec.itemsSummary,
-                  isCancelled: linked?.status === 'Annulée',
+                  isCancelled:
+                    rec.status === 'Annulé' || linked?.status === 'Annulée',
                 };
               })}
               documentHeaderConfig={documentHeaderConfig}
@@ -3557,6 +3634,22 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
               onOpenSession={onOpenCashierSession}
               onCloseSession={onCloseCashierSession}
             />
+          )}
+
+          {cashierNotice && (
+            <div className="px-4 py-3 bg-teal-50 border border-teal-200 rounded-xl flex items-center justify-between gap-4 text-xs text-teal-950 no-print">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
+                <span className="font-medium">{cashierNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCashierNotice(null)}
+                className="text-teal-800 hover:text-teal-950 font-semibold shrink-0 cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -3967,7 +4060,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                     const linked = pharmacyInvoices.find(
                       (inv) => inv.id === rec.pharmacyInvoiceId
                     );
-                    const isRecCancelled = linked?.status === 'Annulée';
+                    const isRecCancelled =
+                      rec.status === 'Annulé' || linked?.status === 'Annulée';
                     return (
                       <button
                         key={rec.id}
@@ -4045,6 +4139,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                   (inv) => inv.id === selectedReceipt.pharmacyInvoiceId
                 );
                 const isSelectedReceiptCancelled =
+                  selectedReceipt.status === 'Annulé' ||
                   linkedInvoice?.status === 'Annulée';
                 const ticketHeaderConfig: DocumentHeaderConfig = {
                   ...documentHeaderConfig,
@@ -4080,16 +4175,31 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                           {isSelectedReceiptCancelled ? ' (Annulé)' : ''}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          printThermalTicket80mm(documentHeaderConfig)
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
-                      >
-                        <Printer className="w-3.5 h-3.5 shrink-0" />
-                        Imprimer Ticket 80 mm
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!isSelectedReceiptCancelled &&
+                          onCancelPharmacyReceipt && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenCancelReceiptModal(selectedReceipt)
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-300 hover:bg-red-50 rounded-lg cursor-pointer"
+                            >
+                              <Ban className="w-3.5 h-3.5 shrink-0" />
+                              Annuler le reçu
+                            </button>
+                          )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            printThermalTicket80mm(documentHeaderConfig)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5 shrink-0" />
+                          Imprimer Ticket 80 mm
+                        </button>
+                      </div>
                     </div>
 
                     <div className="bg-slate-100/80 border border-slate-200 rounded-xl py-6 px-4 flex justify-center print:bg-white print:border-0 print:p-0">
@@ -4109,16 +4219,24 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                         {isSelectedReceiptCancelled && (
                           <div className="border-2 border-dashed border-red-600 bg-red-50 px-2.5 py-2 text-center space-y-0.5 text-[10px]">
                             <p className="font-bold uppercase tracking-wider text-red-700">
-                              FACTURE & REÇU ANNULÉS
+                              {linkedInvoice?.status === 'Annulée'
+                                ? 'FACTURE & REÇU ANNULÉS'
+                                : 'REÇU ANNULÉ'}
                             </p>
-                            {linkedInvoice?.cancelledAt && (
+                            {(selectedReceipt.cancelledAt ||
+                              linkedInvoice?.cancelledAt) && (
                               <p className="font-mono text-red-700">
-                                Le {linkedInvoice.cancelledAt}
+                                Le{' '}
+                                {selectedReceipt.cancelledAt ||
+                                  linkedInvoice?.cancelledAt}
                               </p>
                             )}
-                            {linkedInvoice?.cancellationReason && (
+                            {(selectedReceipt.cancellationReason ||
+                              linkedInvoice?.cancellationReason) && (
                               <p className="text-red-800">
-                                Motif : {linkedInvoice.cancellationReason}
+                                Motif :{' '}
+                                {selectedReceipt.cancellationReason ||
+                                  linkedInvoice?.cancellationReason}
                               </p>
                             )}
                           </div>
@@ -4748,6 +4866,7 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
           visibleStorageLocations={visibleStorageLocations}
           dispensations={dispensations}
           pharmacyInvoices={pharmacyInvoices}
+          pharmacyReceipts={pharmacyReceipts}
         />
       )}
 
@@ -6894,6 +7013,129 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
           </div>
         </div>
       )}
+
+      {/* Confirmation Modal: Cancel Pharmacy Cashier Receipt */}
+      {cancelTargetReceipt && (() => {
+        const linkedSession = cancelTargetReceipt.cashierSessionId
+          ? cashierSessions.find(
+              (s) => s.id === cancelTargetReceipt.cashierSessionId
+            )
+          : undefined;
+        const isClosedSession = linkedSession?.status === 'Clôturée';
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+            <form
+              onSubmit={handleConfirmCancelReceipt}
+              className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Ban className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Annuler le reçu {cancelTargetReceipt.id}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {cancelTargetReceipt.patientName} · Facture{' '}
+                      <span className="font-mono">
+                        {cancelTargetReceipt.pharmacyInvoiceId}
+                      </span>{' '}
+                      ·{' '}
+                      <strong className="font-mono">
+                        {formatCFA(cancelTargetReceipt.amountDue)}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCancelTargetReceipt(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  aria-label="Fermer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  L’annulation marquera ce reçu comme <strong>Annulé</strong>,
+                  déduira le montant ({formatCFA(cancelTargetReceipt.amountDue)}
+                  ) des encaissements, réintégrera les quantités délivrées en
+                  stock et replacera la facture{' '}
+                  <strong className="font-mono">
+                    {cancelTargetReceipt.pharmacyInvoiceId}
+                  </strong>{' '}
+                  en statut <strong>En attente Caisse Pharmacie</strong>.
+                </p>
+
+                {isClosedSession && (
+                  <div className="px-3 py-2 bg-amber-50 border border-amber-300 rounded-lg text-[11px] text-amber-900">
+                    Attention : ce reçu est rattaché à une session déjà clôturée
+                    ({linkedSession?.id}). L’annulation sera tracée dans le
+                    journal des reçus.
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="cancel-pharmacy-receipt-reason"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Motif d’annulation (optionnel)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {[
+                      'Erreur de mode de paiement',
+                      'Erreur de montant saisi',
+                      'Double encaissement',
+                      'Remboursement patient',
+                    ].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setCancelReceiptReason(preset)}
+                        className={`px-2 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                          cancelReceiptReason === preset
+                            ? 'bg-red-50 border-red-400 text-red-800'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    id="cancel-pharmacy-receipt-reason"
+                    rows={2}
+                    value={cancelReceiptReason}
+                    onChange={(e) => setCancelReceiptReason(e.target.value)}
+                    placeholder="Ex. : Erreur de mode de paiement, erreur de saisie..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setCancelTargetReceipt(null)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  Conserver le reçu
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  Confirmer l’annulation
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 };

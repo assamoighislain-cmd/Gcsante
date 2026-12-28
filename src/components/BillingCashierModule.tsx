@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Edit3,
+  FileDown,
   FilePlus,
   ListChecks,
   Plus,
@@ -40,6 +41,7 @@ import {
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 import { MedicalCatalogActsModal } from './MedicalCatalogActsModal';
 import { CashierSessionPanel } from './CashierSessionPanel';
+import { exportBureauEntreeInvoicesPdf } from '../utils/billingPdfExport';
 
 interface BillingCashierModuleProps {
   activeSubTab: BureauEntreeSubTab;
@@ -65,6 +67,7 @@ interface BillingCashierModuleProps {
   onCreateInvoice: (invoice: Invoice) => void;
   onProcessPayment: (invoiceId: string, receipt: Receipt) => void;
   onCancelInvoice?: (invoiceId: string, cancelledBy: string, reason: string) => void;
+  onCancelReceipt?: (receiptId: string, cancelledBy: string, reason: string) => void;
   cashierSessions?: CashierSession[];
   onOpenCashierSession?: (session: CashierSession) => void;
   onCloseCashierSession?: (
@@ -107,6 +110,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   onCreateInvoice,
   onProcessPayment,
   onCancelInvoice,
+  onCancelReceipt,
   cashierSessions = [],
   onOpenCashierSession,
   onCloseCashierSession,
@@ -202,18 +206,135 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
     null
   );
   const [cancelReason, setCancelReason] = useState<string>('');
+  const [cancelTargetReceipt, setCancelTargetReceipt] = useState<Receipt | null>(
+    null
+  );
+  const [cancelReceiptReason, setCancelReceiptReason] = useState<string>('');
   const [cashierNotice, setCashierNotice] = useState<string | null>(null);
+  const [invoiceJournalSearch, setInvoiceJournalSearch] = useState<string>('');
+  const [invoiceDateFrom, setInvoiceDateFrom] = useState<string>('');
+  const [invoiceDateTo, setInvoiceDateTo] = useState<string>('');
+  const [invoiceDoctorFilter, setInvoiceDoctorFilter] = useState<string>('ALL');
 
   const paidInvoicesCount = invoices.filter((i) => i.status === 'Payée').length;
   const cancelledInvoicesCount = invoices.filter(
     (i) => i.status === 'Annulée'
   ).length;
-  const filteredRegistryInvoices = invoices.filter((inv) => {
-    if (invoiceStatusFilter === 'pending') return inv.status === 'En attente caisse';
-    if (invoiceStatusFilter === 'paid') return inv.status === 'Payée';
-    if (invoiceStatusFilter === 'cancelled') return inv.status === 'Annulée';
-    return true;
-  });
+
+  const invoiceDoctorOptions = useMemo(() => {
+    const names = new Set<string>();
+    invoices.forEach((inv) => {
+      if (inv.doctorName && inv.doctorName.trim()) {
+        names.add(inv.doctorName.trim());
+      }
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [invoices]);
+
+  const filteredRegistryInvoices = useMemo(() => {
+    const q = invoiceJournalSearch.trim().toLowerCase();
+    return invoices.filter((inv) => {
+      if (invoiceStatusFilter === 'pending' && inv.status !== 'En attente caisse') {
+        return false;
+      }
+      if (invoiceStatusFilter === 'paid' && inv.status !== 'Payée') {
+        return false;
+      }
+      if (invoiceStatusFilter === 'cancelled' && inv.status !== 'Annulée') {
+        return false;
+      }
+      if (
+        invoiceDoctorFilter !== 'ALL' &&
+        (inv.doctorName || '').trim() !== invoiceDoctorFilter
+      ) {
+        return false;
+      }
+      const dateKey = (inv.createdAt || '').slice(0, 10);
+      if (invoiceDateFrom && dateKey < invoiceDateFrom) return false;
+      if (invoiceDateTo && dateKey > invoiceDateTo) return false;
+      if (!q) return true;
+      const matchesActs = inv.items.some(
+        (it) =>
+          it.label.toLowerCase().includes(q) ||
+          it.code.toLowerCase().includes(q)
+      );
+      return (
+        inv.id.toLowerCase().includes(q) ||
+        inv.patientName.toLowerCase().includes(q) ||
+        inv.patientId.toLowerCase().includes(q) ||
+        (inv.doctorName || '').toLowerCase().includes(q) ||
+        (inv.receiptId || '').toLowerCase().includes(q) ||
+        matchesActs
+      );
+    });
+  }, [
+    invoices,
+    invoiceStatusFilter,
+    invoiceDoctorFilter,
+    invoiceDateFrom,
+    invoiceDateTo,
+    invoiceJournalSearch,
+  ]);
+
+  const registrySummary = useMemo(() => {
+    const valid = filteredRegistryInvoices.filter((i) => i.status !== 'Annulée');
+    const cancelled = filteredRegistryInvoices.filter(
+      (i) => i.status === 'Annulée'
+    );
+    return {
+      totalCount: filteredRegistryInvoices.length,
+      validCount: valid.length,
+      cancelledCount: cancelled.length,
+      validSubtotal: valid.reduce((s, i) => s + (Number(i.subtotal) || 0), 0),
+      validInsurance: valid.reduce(
+        (s, i) => s + (Number(i.insuranceAmount) || 0),
+        0
+      ),
+      validPatientPayable: valid.reduce(
+        (s, i) => s + (Number(i.patientPayable) || 0),
+        0
+      ),
+      cancelledSubtotal: cancelled.reduce(
+        (s, i) => s + (Number(i.subtotal) || 0),
+        0
+      ),
+    };
+  }, [filteredRegistryInvoices]);
+
+  const hasActiveInvoiceFilters =
+    invoiceStatusFilter !== 'all' ||
+    invoiceJournalSearch.trim().length > 0 ||
+    Boolean(invoiceDateFrom) ||
+    Boolean(invoiceDateTo) ||
+    invoiceDoctorFilter !== 'ALL';
+
+  const handleExportBureauEntreePdf = () => {
+    const statusLabel =
+      invoiceStatusFilter === 'pending'
+        ? 'En attente caisse'
+        : invoiceStatusFilter === 'paid'
+        ? 'Payees'
+        : invoiceStatusFilter === 'cancelled'
+        ? 'Annulees'
+        : 'Toutes';
+    const periodLabel =
+      invoiceDateFrom || invoiceDateTo
+        ? `${invoiceDateFrom || 'Debut'} au ${invoiceDateTo || "Aujourd'hui"}`
+        : 'Toutes periodes';
+    exportBureauEntreeInvoicesPdf(
+      filteredRegistryInvoices,
+      documentHeaderConfig,
+      {
+        statusLabel,
+        periodLabel,
+        searchQuery: invoiceJournalSearch.trim() || undefined,
+        extraFilterLabel:
+          invoiceDoctorFilter !== 'ALL'
+            ? `Praticien : ${invoiceDoctorFilter}`
+            : undefined,
+      }
+    );
+  };
 
   const handleOpenCancelInvoiceModal = (inv: Invoice) => {
     setCancelTargetInvoice(inv);
@@ -249,6 +370,32 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
     setCancelTargetInvoice(null);
     setCancelReason('');
+  };
+
+  const handleOpenCancelReceiptModal = (rec: Receipt) => {
+    setCancelTargetReceipt(rec);
+    setCancelReceiptReason('');
+  };
+
+  const handleConfirmCancelReceipt = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTargetReceipt || !onCancelReceipt) return;
+    const target = cancelTargetReceipt;
+    const reasonText =
+      cancelReceiptReason.trim() || 'Annulation du reçu en caisse';
+    const cancelledBy = `${activeUser.fullName} (${activeUser.counterLabel})`;
+    onCancelReceipt(target.id, cancelledBy, reasonText);
+
+    setCashierNotice(
+      `Reçu ${target.id} (${target.patientName}) annulé. La facture ${target.invoiceId} repasse en attente de règlement.`
+    );
+    setSelectedPendingId(target.invoiceId);
+    const linkedInv = invoices.find((inv) => inv.id === target.invoiceId);
+    if (linkedInv) {
+      setAmountReceived(linkedInv.patientPayable);
+    }
+    setCancelTargetReceipt(null);
+    setCancelReceiptReason('');
   };
 
   useEffect(() => {
@@ -1223,39 +1370,163 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
           {/* Registry of Emitted Medical Acts Invoices */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-xs font-bold text-slate-900">
-                  Factures d’Actes émises par le Bureau d’entrée ({invoices.length})
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Suivi des factures transmises au Service Caisse du Bureau d’entrée pour règlement ou annulation
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: `Toutes (${invoices.length})` },
-                    { id: 'pending', label: `En attente (${pendingInvoices.length})` },
-                    { id: 'paid', label: `Payées (${paidInvoicesCount})` },
-                    { id: 'cancelled', label: `Annulées (${cancelledInvoicesCount})` },
-                  ] as const
-                ).map((tab) => (
+            <div className="px-4 py-3 border-b border-slate-200 space-y-3">
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Journal de facturation — Actes médicaux ({filteredRegistryInvoices.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Filtrez par période, statut, praticien ou patient puis exportez le journal en PDF.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'all', label: `Toutes (${invoices.length})` },
+                        { id: 'pending', label: `En attente (${pendingInvoices.length})` },
+                        { id: 'paid', label: `Payées (${paidInvoicesCount})` },
+                        { id: 'cancelled', label: `Annulées (${cancelledInvoicesCount})` },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setInvoiceStatusFilter(tab.id)}
+                        className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                          invoiceStatusFilter === tab.id
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
                   <button
-                    key={tab.id}
                     type="button"
-                    onClick={() => setInvoiceStatusFilter(tab.id)}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
-                      invoiceStatusFilter === tab.id
-                        ? 'bg-teal-700 text-white border-teal-700'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                    }`}
+                    disabled={filteredRegistryInvoices.length === 0}
+                    onClick={handleExportBureauEntreePdf}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
                   >
-                    {tab.label}
+                    <FileDown className="w-3.5 h-3.5" />
+                    Exporter PDF
                   </button>
-                ))}
+                </div>
+              </div>
+
+              {/* Search, Date range & Practitioner filters */}
+              <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={invoiceJournalSearch}
+                    onChange={(e) => setInvoiceJournalSearch(e.target.value)}
+                    placeholder="Rechercher N° facture, reçu, patient, praticien ou acte..."
+                    className="w-full pl-8 pr-8 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                  {invoiceJournalSearch && (
+                    <button
+                      type="button"
+                      title="Effacer la recherche"
+                      onClick={() => setInvoiceJournalSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                    <span>Du</span>
+                    <input
+                      type="date"
+                      value={invoiceDateFrom}
+                      onChange={(e) => setInvoiceDateFrom(e.target.value)}
+                      className="px-2 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                    <span>Au</span>
+                    <input
+                      type="date"
+                      value={invoiceDateTo}
+                      onChange={(e) => setInvoiceDateTo(e.target.value)}
+                      className="px-2 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  </label>
+                  {invoiceDoctorOptions.length > 0 && (
+                    <select
+                      value={invoiceDoctorFilter}
+                      onChange={(e) => setInvoiceDoctorFilter(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    >
+                      <option value="ALL">Tous praticiens</option>
+                      {invoiceDoctorOptions.map((docName) => (
+                        <option key={docName} value={docName}>
+                          {docName}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {hasActiveInvoiceFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInvoiceStatusFilter('all');
+                        setInvoiceJournalSearch('');
+                        setInvoiceDateFrom('');
+                        setInvoiceDateTo('');
+                        setInvoiceDoctorFilter('ALL');
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap cursor-pointer"
+                    >
+                      Réinitialiser
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
+
+            {filteredRegistryInvoices.length > 0 && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/50 text-xs">
+                <div className="px-4 py-2.5">
+                  <span className="text-[10px] text-slate-500 block">
+                    Total brut (hors annulées)
+                  </span>
+                  <span className="font-mono font-bold text-slate-900 tabular-nums">
+                    {formatCFA(registrySummary.validSubtotal)}
+                  </span>
+                </div>
+                <div className="px-4 py-2.5">
+                  <span className="text-[10px] text-slate-500 block">
+                    Part assurance
+                  </span>
+                  <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                    {formatCFA(registrySummary.validInsurance)}
+                  </span>
+                </div>
+                <div className="px-4 py-2.5">
+                  <span className="text-[10px] text-slate-500 block">
+                    Net patient (hors annulées)
+                  </span>
+                  <span className="font-mono font-bold text-teal-800 tabular-nums">
+                    {formatCFA(registrySummary.validPatientPayable)}
+                  </span>
+                </div>
+                <div className="px-4 py-2.5">
+                  <span className="text-[10px] text-slate-500 block">
+                    Annulées exclues ({registrySummary.cancelledCount})
+                  </span>
+                  <span className="font-mono font-bold text-red-700 tabular-nums">
+                    {formatCFA(registrySummary.cancelledSubtotal)}
+                  </span>
+                </div>
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
@@ -1868,16 +2139,30 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                         {isSelectedReceiptCancelled ? ' (Annulé)' : ''}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        printThermalTicket80mm(documentHeaderConfig)
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5 shrink-0" />
-                      Imprimer Ticket 80 mm
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isSelectedReceiptCancelled && onCancelReceipt && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleOpenCancelReceiptModal(selectedReceipt)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-300 hover:bg-red-50 rounded-lg cursor-pointer"
+                        >
+                          <Ban className="w-3.5 h-3.5 shrink-0" />
+                          Annuler le reçu
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          printThermalTicket80mm(documentHeaderConfig)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 shrink-0" />
+                        Imprimer Ticket 80 mm
+                      </button>
+                    </div>
                   </div>
 
                   <div className="bg-slate-100/80 border border-slate-200 rounded-xl py-6 px-4 flex justify-center print:bg-white print:border-0 print:p-0">
@@ -1897,7 +2182,9 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                       {isSelectedReceiptCancelled && (
                         <div className="border-2 border-dashed border-red-600 bg-red-50 px-2.5 py-2 text-center space-y-0.5 text-[10px]">
                           <p className="font-bold uppercase tracking-wider text-red-700">
-                            FACTURE & REÇU ANNULÉS
+                            {linkedInvoice?.status === 'Annulée'
+                              ? 'FACTURE & REÇU ANNULÉS'
+                              : 'REÇU ANNULÉ'}
                           </p>
                           {(selectedReceipt.cancelledAt ||
                             linkedInvoice?.cancelledAt) && (
@@ -2254,6 +2541,129 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
           </form>
         </div>
       )}
+
+      {/* Confirmation Modal: Cancel Cashier Receipt */}
+      {cancelTargetReceipt && (() => {
+        const linkedSession = cancelTargetReceipt.cashierSessionId
+          ? cashierSessions.find(
+              (s) => s.id === cancelTargetReceipt.cashierSessionId
+            )
+          : undefined;
+        const isClosedSession = linkedSession?.status === 'Clôturée';
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+            <form
+              onSubmit={handleConfirmCancelReceipt}
+              className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Ban className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Annuler le reçu {cancelTargetReceipt.id}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {cancelTargetReceipt.patientName} · Facture{' '}
+                      <span className="font-mono">
+                        {cancelTargetReceipt.invoiceId}
+                      </span>{' '}
+                      ·{' '}
+                      <strong className="font-mono">
+                        {formatCFA(cancelTargetReceipt.amountDue)}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCancelTargetReceipt(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  aria-label="Fermer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  L’annulation marquera ce reçu comme <strong>Annulé</strong>,
+                  déduira le montant ({formatCFA(cancelTargetReceipt.amountDue)}
+                  ) des encaissements et replacera la facture{' '}
+                  <strong className="font-mono">
+                    {cancelTargetReceipt.invoiceId}
+                  </strong>{' '}
+                  en statut <strong>En attente caisse</strong> afin qu’elle
+                  puisse être ré-encaissée si nécessaire.
+                </p>
+
+                {isClosedSession && (
+                  <div className="px-3 py-2 bg-amber-50 border border-amber-300 rounded-lg text-[11px] text-amber-900">
+                    Attention : ce reçu est rattaché à une session déjà clôturée
+                    ({linkedSession?.id}). L’annulation sera tracée dans le
+                    journal des reçus.
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="cancel-receipt-reason"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Motif d’annulation (optionnel)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {[
+                      'Erreur de mode de paiement',
+                      'Erreur de montant saisi',
+                      'Double encaissement',
+                      'Remboursement patient',
+                    ].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setCancelReceiptReason(preset)}
+                        className={`px-2 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                          cancelReceiptReason === preset
+                            ? 'bg-red-50 border-red-400 text-red-800'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    id="cancel-receipt-reason"
+                    rows={2}
+                    value={cancelReceiptReason}
+                    onChange={(e) => setCancelReceiptReason(e.target.value)}
+                    placeholder="Ex. : Erreur de mode de paiement, erreur de saisie..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setCancelTargetReceipt(null)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  Conserver le reçu
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  Confirmer l’annulation
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 };

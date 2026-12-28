@@ -718,6 +718,10 @@ export interface PharmacyReceipt {
   cashierName: string;
   referenceCode: string;
   itemsSummary: string;
+  status?: 'Valide' | 'Annulé';
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancellationReason?: string;
 }
 
 export interface DispensationRecord {

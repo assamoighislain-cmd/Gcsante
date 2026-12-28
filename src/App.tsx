@@ -2726,6 +2726,60 @@ export default function App() {
     }
   };
 
+  const handleCancelReceipt = (
+    receiptId: string,
+    cancelledBy: string,
+    reason: string
+  ) => {
+    const target = receipts.find(
+      (rec) => rec.id === receiptId && rec.status !== 'Annulé'
+    );
+    if (!target) return;
+
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const finalReason = reason.trim() || 'Annulation du reçu en caisse';
+
+    setReceipts((prev) =>
+      prev.map((rec) =>
+        rec.id === receiptId
+          ? {
+              ...rec,
+              status: 'Annulé',
+              cancelledAt: nowStr,
+              cancelledBy,
+              cancellationReason: finalReason,
+            }
+          : rec
+      )
+    );
+
+    const linkedInvoice = invoices.find((inv) => inv.id === target.invoiceId);
+    if (linkedInvoice && linkedInvoice.status === 'Payée') {
+      setInvoices((prev) =>
+        prev.map((inv) =>
+          inv.id === target.invoiceId
+            ? {
+                ...inv,
+                status: 'En attente caisse',
+                receiptId: undefined,
+              }
+            : inv
+        )
+      );
+    }
+
+    setMonthlyStats((prev) =>
+      prev.map((m, idx) =>
+        idx === prev.length - 1
+          ? {
+              ...m,
+              cashCollected: Math.max(0, m.cashCollected - target.amountDue),
+            }
+          : m
+      )
+    );
+  };
+
   const handleOpenCashierSession = (session: CashierSession) => {
     setCashierSessions((prev) => [session, ...prev]);
   };
@@ -2918,6 +2972,21 @@ export default function App() {
     );
 
     if (wasPaidAndDispensed) {
+      const finalReason = reason.trim() || 'Annulation de la facture';
+      setPharmacyReceipts((prev) =>
+        prev.map((rec) =>
+          rec.pharmacyInvoiceId === invoiceId ||
+          (target.pharmacyReceiptId && rec.id === target.pharmacyReceiptId)
+            ? {
+                ...rec,
+                status: 'Annulé',
+                cancelledAt: nowStr,
+                cancelledBy,
+                cancellationReason: finalReason,
+              }
+            : rec
+        )
+      );
       // Restock dispensed batch quantities and remove the associated dispensation
       setMedications((prev) =>
         prev.map((med) => {
@@ -2960,6 +3029,92 @@ export default function App() {
             ? {
                 ...m,
                 revenueTotal: Math.max(0, m.revenueTotal - target.subtotal),
+              }
+            : m
+        )
+      );
+    }
+  };
+
+  const handleCancelPharmacyReceipt = (
+    receiptId: string,
+    cancelledBy: string,
+    reason: string
+  ) => {
+    const target = pharmacyReceipts.find(
+      (rec) => rec.id === receiptId && rec.status !== 'Annulé'
+    );
+    if (!target) return;
+
+    const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const finalReason = reason.trim() || 'Annulation du reçu en caisse';
+
+    setPharmacyReceipts((prev) =>
+      prev.map((rec) =>
+        rec.id === receiptId
+          ? {
+              ...rec,
+              status: 'Annulé',
+              cancelledAt: nowStr,
+              cancelledBy,
+              cancellationReason: finalReason,
+            }
+          : rec
+      )
+    );
+
+    const linkedInvoice = pharmacyInvoices.find(
+      (inv) => inv.id === target.pharmacyInvoiceId
+    );
+    if (linkedInvoice && linkedInvoice.status === 'Payée & Délivrée') {
+      setPharmacyInvoices((prev) =>
+        prev.map((inv) =>
+          inv.id === target.pharmacyInvoiceId
+            ? {
+                ...inv,
+                status: 'En attente Caisse Pharmacie',
+                pharmacyReceiptId: undefined,
+              }
+            : inv
+        )
+      );
+      setMedications((prev) =>
+        prev.map((med) => {
+          const matchingLines = linkedInvoice.items.filter(
+            (it) => it.medicationId === med.id
+          );
+          if (matchingLines.length === 0) return med;
+          const totalRestored = matchingLines.reduce(
+            (sum, it) => sum + it.quantity,
+            0
+          );
+          return {
+            ...med,
+            stockQuantity: med.stockQuantity + totalRestored,
+          };
+        })
+      );
+      setDispensations((prev) =>
+        prev.filter((d) => d.pharmacyInvoiceId !== linkedInvoice.id)
+      );
+      setMonthlyStats((prev) =>
+        prev.map((m, idx) =>
+          idx === prev.length - 1
+            ? {
+                ...m,
+                cashCollected: Math.max(0, m.cashCollected - target.amountDue),
+                pharmacyDispensations: Math.max(0, m.pharmacyDispensations - 1),
+              }
+            : m
+        )
+      );
+    } else {
+      setMonthlyStats((prev) =>
+        prev.map((m, idx) =>
+          idx === prev.length - 1
+            ? {
+                ...m,
+                cashCollected: Math.max(0, m.cashCollected - target.amountDue),
               }
             : m
         )
@@ -4328,6 +4483,9 @@ export default function App() {
               admissions={admissions}
               appointments={appointments}
               invoices={invoices}
+              receipts={receipts}
+              pharmacyInvoices={pharmacyInvoices}
+              pharmacyReceipts={pharmacyReceipts}
               medications={medications}
               onNavigate={handleNavigate}
             />
@@ -4412,6 +4570,7 @@ export default function App() {
                 onCreateInvoice={handleCreateInvoice}
                 onProcessPayment={handleProcessPayment}
                 onCancelInvoice={handleCancelInvoice}
+                onCancelReceipt={handleCancelReceipt}
                 cashierSessions={cashierSessions}
                 onOpenCashierSession={handleOpenCashierSession}
                 onCloseCashierSession={handleCloseCashierSession}
@@ -4453,6 +4612,7 @@ export default function App() {
               onValidatePharmacyInvoice={handleValidatePharmacyInvoice}
               onDeletePharmacyInvoice={handleDeletePharmacyInvoice}
               onCancelPharmacyInvoice={handleCancelPharmacyInvoice}
+              onCancelPharmacyReceipt={handleCancelPharmacyReceipt}
               onSettlePharmacyInvoice={handleSettlePharmacyInvoice}
               onCreateInsuranceBordereau={handleCreateInsuranceBordereau}
               onRecordInsuranceBordereauPayment={

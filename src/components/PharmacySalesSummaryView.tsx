@@ -17,6 +17,7 @@ import {
   MedicationCatalogItem,
   MedicationCategory,
   PharmacyInvoice,
+  PharmacyReceipt,
   StorageLocation,
 } from '../types/gcsante';
 import { formatCFA } from '../data/initialData';
@@ -30,6 +31,7 @@ interface PharmacySalesSummaryViewProps {
   visibleStorageLocations: StorageLocation[];
   dispensations: DispensationRecord[];
   pharmacyInvoices: PharmacyInvoice[];
+  pharmacyReceipts?: PharmacyReceipt[];
 }
 
 interface RawSaleLine {
@@ -100,6 +102,7 @@ export const PharmacySalesSummaryView: React.FC<
   visibleStorageLocations,
   dispensations,
   pharmacyInvoices,
+  pharmacyReceipts = [],
 }) => {
   const todayIso = new Date().toISOString().slice(0, 10);
   const defaultDateTo = todayIso > '2026-11-30' ? todayIso : '2026-11-30';
@@ -155,8 +158,26 @@ export const PharmacySalesSummaryView: React.FC<
 
     const lines: RawSaleLine[] = [];
 
-    // 1. Settled & delivered sales (dispensations)
+    // 1. Settled & delivered sales (dispensations) — defensively exclude any cancelled invoice or receipt
+    const cancelledInvoiceIds = new Set(
+      pharmacyInvoices
+        .filter((inv) => inv.status === 'Annulée')
+        .map((inv) => inv.id)
+    );
+    const cancelledReceiptIds = new Set(
+      pharmacyReceipts
+        .filter((rec) => rec.status === 'Annulé')
+        .map((rec) => rec.id)
+    );
     dispensations.forEach((disp) => {
+      if (
+        (disp.pharmacyInvoiceId &&
+          cancelledInvoiceIds.has(disp.pharmacyInvoiceId)) ||
+        (disp.pharmacyReceiptId &&
+          cancelledReceiptIds.has(disp.pharmacyReceiptId))
+      ) {
+        return;
+      }
       const dateKey = extractDateKey(disp.timestamp);
       disp.items.forEach((item, idx) => {
         const meta = resolveMetadata(item.medicationId, item.medicationName);
@@ -233,7 +254,14 @@ export const PharmacySalesSummaryView: React.FC<
     }
 
     return lines;
-  }, [dispensations, pharmacyInvoices, medications, medicationCatalog, salesScope]);
+  }, [
+    dispensations,
+    pharmacyInvoices,
+    pharmacyReceipts,
+    medications,
+    medicationCatalog,
+    salesScope,
+  ]);
 
   const filteredLines = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -405,6 +433,40 @@ export const PharmacySalesSummaryView: React.FC<
       (a, b) => b.totalRevenue - a.totalRevenue
     );
   }, [filteredLines]);
+
+  // Cancelled pharmacy invoices & receipts excluded in the selected period
+  const cancelledSummary = useMemo(() => {
+    const cancelledInvoices = pharmacyInvoices.filter((inv) => {
+      if (inv.status !== 'Annulée') return false;
+      const dateKey = extractDateKey(inv.cancelledAt || inv.createdAt);
+      if (dateFrom && dateKey < dateFrom) return false;
+      if (dateTo && dateKey > dateTo) return false;
+      return true;
+    });
+    const cancelledReceipts = pharmacyReceipts.filter((rec) => {
+      if (rec.status !== 'Annulé') return false;
+      const linked = pharmacyInvoices.find(
+        (inv) => inv.id === rec.pharmacyInvoiceId
+      );
+      if (linked?.status === 'Annulée') return false;
+      const dateKey = extractDateKey(rec.cancelledAt || rec.paidAt);
+      if (dateFrom && dateKey < dateFrom) return false;
+      if (dateTo && dateKey > dateTo) return false;
+      return true;
+    });
+    return {
+      invoicesCount: cancelledInvoices.length,
+      invoicesAmount: cancelledInvoices.reduce(
+        (s, inv) => s + (Number(inv.subtotal) || 0),
+        0
+      ),
+      receiptsCount: cancelledReceipts.length,
+      receiptsAmount: cancelledReceipts.reduce(
+        (s, rec) => s + (Number(rec.amountDue) || 0),
+        0
+      ),
+    };
+  }, [pharmacyInvoices, pharmacyReceipts, dateFrom, dateTo]);
 
   const applyPeriodPreset = (preset: 'ALL' | 'NOV_2026' | 'OCT_2026' | 'TODAY') => {
     if (preset === 'ALL') {
@@ -729,7 +791,7 @@ export const PharmacySalesSummaryView: React.FC<
             {formatCFA(totals.totalRevenue)}
           </span>
           <span className="text-[11px] text-slate-500 block mt-0.5">
-            Montant brut facturé
+            Montant net (hors annulées)
           </span>
         </div>
 
@@ -757,6 +819,31 @@ export const PharmacySalesSummaryView: React.FC<
           </span>
         </div>
       </div>
+
+      {(cancelledSummary.invoicesCount > 0 ||
+        cancelledSummary.receiptsCount > 0) && (
+        <div className="px-4 py-2.5 bg-red-50/70 border border-red-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-red-900">
+          <span className="font-medium">
+            Exclusions appliquées sur la période sélectionnée :
+          </span>
+          <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+            <span>
+              Factures annulées :{' '}
+              <strong>
+                {cancelledSummary.invoicesCount} (
+                {formatCFA(cancelledSummary.invoicesAmount)})
+              </strong>
+            </span>
+            <span>
+              Reçus annulés :{' '}
+              <strong>
+                {cancelledSummary.receiptsCount} (
+                {formatCFA(cancelledSummary.receiptsAmount)})
+              </strong>
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Main Sold Medications Summary Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
