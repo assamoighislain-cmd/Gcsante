@@ -4,10 +4,12 @@ import {
   Banknote,
   CheckCircle2,
   Clock,
+  Eye,
+  FileDown,
+  History,
   Lock,
   LockOpen,
   Printer,
-  History,
   X,
 } from 'lucide-react';
 import {
@@ -18,18 +20,14 @@ import {
 } from '../types/gcsante';
 import { formatCFA } from '../data/initialData';
 import { resolveDocumentLayout } from '../utils/documentLayoutEngine';
+import {
+  CashierJournalReceipt,
+  exportCashierHistoryJournalPdf,
+  exportCashierSessionJournalPdf,
+} from '../utils/cashierPdfExport';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 
-export interface SessionLinkedReceipt {
-  id: string;
-  cashierId?: string;
-  cashierSessionId?: string;
-  cashierName: string;
-  paymentMethod: 'Espèces' | 'Carte Bancaire' | 'Mobile Money' | 'Virement / Chèque';
-  amountDue: number;
-  paidAt: string;
-  isCancelled?: boolean;
-}
+export type SessionLinkedReceipt = CashierJournalReceipt;
 
 interface CashierSessionPanelProps {
   pole: CashierSessionPole;
@@ -38,6 +36,8 @@ interface CashierSessionPanelProps {
   sessions: CashierSession[];
   receipts: SessionLinkedReceipt[];
   documentHeaderConfig: DocumentHeaderConfig;
+  pendingInvoicesCount?: number;
+  pendingInvoicesAmount?: number;
   onOpenSession: (session: CashierSession) => void;
   onCloseSession: (
     sessionId: string,
@@ -57,6 +57,8 @@ interface CashierSessionPanelProps {
     }
   ) => void;
 }
+
+type HistoryPeriodPreset = 'ALL' | 'TODAY' | 'MONTH' | 'PREV_MONTH' | 'CUSTOM';
 
 function computeSessionTotals(
   session: CashierSession,
@@ -93,6 +95,11 @@ function computeSessionTotals(
   };
 }
 
+function getPreviousMonthKey(date: Date): string {
+  const d = new Date(date.getFullYear(), date.getMonth() - 1, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
   pole,
   poleLabel,
@@ -100,6 +107,8 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
   sessions,
   receipts,
   documentHeaderConfig,
+  pendingInvoicesCount = 0,
+  pendingInvoicesAmount = 0,
   onOpenSession,
   onCloseSession,
 }) => {
@@ -112,6 +121,17 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
   const [closingNoteInput, setClosingNoteInput] = useState<string>('');
 
   const [showHistory, setShowHistory] = useState(false);
+  const [periodPreset, setPeriodPreset] = useState<HistoryPeriodPreset>('ALL');
+  const [customFrom, setCustomFrom] = useState<string>('');
+  const [customTo, setCustomTo] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<
+    'ALL' | 'Ouverte' | 'Clôturée'
+  >('ALL');
+  const [cashierFilterId, setCashierFilterId] = useState<string>('ALL');
+
+  const [detailSession, setDetailSession] = useState<CashierSession | null>(
+    null
+  );
   const [previewSession, setPreviewSession] = useState<CashierSession | null>(
     null
   );
@@ -133,17 +153,128 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
   const canViewAllCashiers =
     activeUser.userRole === 'admin' || activeUser.userRole === 'gerant';
 
-  const visibleHistorySessions = useMemo(() => {
+  const cashierOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of poleSessions) {
+      if (!map.has(s.cashierId)) {
+        map.set(s.cashierId, s.cashierName);
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [poleSessions]);
+
+  const ownScopedSessions = useMemo(() => {
     const list = canViewAllCashiers
       ? poleSessions
       : poleSessions.filter((s) => s.cashierId === activeUser.id);
     return [...list].sort((a, b) => b.openedAt.localeCompare(a.openedAt));
   }, [poleSessions, canViewAllCashiers, activeUser.id]);
 
+  const filteredHistorySessions = useMemo(() => {
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    const currentMonthKey = todayStr.slice(0, 7);
+    const prevMonthKey = getPreviousMonthKey(now);
+
+    return ownScopedSessions.filter((sess) => {
+      if (statusFilter !== 'ALL' && sess.status !== statusFilter) return false;
+      if (
+        canViewAllCashiers &&
+        cashierFilterId !== 'ALL' &&
+        sess.cashierId !== cashierFilterId
+      ) {
+        return false;
+      }
+      const sessDate = sess.openedAt.slice(0, 10);
+      if (periodPreset === 'TODAY' && sessDate !== todayStr) return false;
+      if (periodPreset === 'MONTH' && !sessDate.startsWith(currentMonthKey)) {
+        return false;
+      }
+      if (
+        periodPreset === 'PREV_MONTH' &&
+        !sessDate.startsWith(prevMonthKey)
+      ) {
+        return false;
+      }
+      if (periodPreset === 'CUSTOM') {
+        if (customFrom && sessDate < customFrom) return false;
+        if (customTo && sessDate > customTo) return false;
+      }
+      return true;
+    });
+  }, [
+    ownScopedSessions,
+    statusFilter,
+    canViewAllCashiers,
+    cashierFilterId,
+    periodPreset,
+    customFrom,
+    customTo,
+  ]);
+
+  const historySummary = useMemo(() => {
+    let totalCollected = 0;
+    let totalCash = 0;
+    let totalOther = 0;
+    let totalVariance = 0;
+    let closedCount = 0;
+    for (const sess of filteredHistorySessions) {
+      if (sess.status === 'Ouverte') {
+        const live = computeSessionTotals(sess, receipts);
+        totalCollected += live.totalCollected;
+        totalCash += live.totalCash;
+        totalOther +=
+          live.totalMobileMoney + live.totalCard + live.totalBankOrCheck;
+      } else {
+        closedCount += 1;
+        totalCollected += sess.totalCollected;
+        totalCash += sess.totalCash;
+        totalOther +=
+          sess.totalMobileMoney + sess.totalCard + sess.totalBankOrCheck;
+        totalVariance += sess.cashVariance ?? 0;
+      }
+    }
+    return {
+      count: filteredHistorySessions.length,
+      closedCount,
+      totalCollected,
+      totalCash,
+      totalOther,
+      totalVariance,
+    };
+  }, [filteredHistorySessions, receipts]);
+
+  const activePeriodLabel = useMemo(() => {
+    const now = new Date();
+    if (periodPreset === 'TODAY') return `Aujourdhui (${now.toISOString().slice(0, 10)})`;
+    if (periodPreset === 'MONTH') return `Mois en cours (${now.toISOString().slice(0, 7)})`;
+    if (periodPreset === 'PREV_MONTH') return `Mois precedent (${getPreviousMonthKey(now)})`;
+    if (periodPreset === 'CUSTOM') {
+      return `${customFrom || 'Debut'} au ${customTo || 'Aujourd hui'}`;
+    }
+    return 'Toutes periodes';
+  }, [periodPreset, customFrom, customTo]);
+
+  const activeCashierFilterLabel = useMemo(() => {
+    if (!canViewAllCashiers) return activeUser.fullName;
+    if (cashierFilterId === 'ALL') return 'Toutes les caissieres';
+    return (
+      cashierOptions.find((c) => c.id === cashierFilterId)?.name ||
+      cashierFilterId
+    );
+  }, [canViewAllCashiers, activeUser.fullName, cashierFilterId, cashierOptions]);
+
   const activeTotals = useMemo(() => {
     if (!myOpenSession) return null;
     return computeSessionTotals(myOpenSession, receipts);
   }, [myOpenSession, receipts]);
+
+  const detailSessionReceipts = useMemo(() => {
+    if (!detailSession) return [];
+    return receipts
+      .filter((r) => r.cashierSessionId === detailSession.id)
+      .sort((a, b) => a.paidAt.localeCompare(b.paidAt));
+  }, [detailSession, receipts]);
 
   const handleOpenConfirm = (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,11 +357,6 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
     );
   };
 
-  const countedNumeric = Math.max(0, Math.round(Number(countedCashInput) || 0));
-  const liveVariance = activeTotals
-    ? countedNumeric - activeTotals.expectedCashInDrawer
-    : 0;
-
   const handlePrintZReport = () => {
     document.body.classList.add('printing-z-report');
     const cleanup = () => {
@@ -241,6 +367,36 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
     window.print();
     window.setTimeout(cleanup, 1000);
   };
+
+  const handleDownloadSessionPdf = (sess: CashierSession) => {
+    const live =
+      sess.status === 'Ouverte' ? computeSessionTotals(sess, receipts) : null;
+    exportCashierSessionJournalPdf(
+      live ? { ...sess, ...live } : sess,
+      receipts,
+      documentHeaderConfig,
+      poleLabel,
+      sess.status === 'Ouverte' && pendingInvoicesAmount > 0
+        ? { count: pendingInvoicesCount, amount: pendingInvoicesAmount }
+        : undefined
+    );
+  };
+
+  const handleDownloadHistoryPdf = () => {
+    exportCashierHistoryJournalPdf(
+      filteredHistorySessions,
+      receipts,
+      documentHeaderConfig,
+      poleLabel,
+      activeCashierFilterLabel,
+      activePeriodLabel
+    );
+  };
+
+  const countedNumeric = Math.max(0, Math.round(Number(countedCashInput) || 0));
+  const liveVariance = activeTotals
+    ? countedNumeric - activeTotals.expectedCashInDrawer
+    : 0;
 
   return (
     <div className="space-y-3">
@@ -305,9 +461,7 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
                     Ouverte le {myOpenSession.openedAt}
                   </span>
                   <span>·</span>
-                  <span>
-                    Guichet : {myOpenSession.counterLabel}
-                  </span>
+                  <span>Guichet : {myOpenSession.counterLabel}</span>
                 </p>
               ) : (
                 <p className="text-[11px] text-amber-900 mt-0.5 flex items-center gap-1.5">
@@ -324,11 +478,27 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
             <button
               type="button"
               onClick={() => setShowHistory((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                showHistory
+                  ? 'bg-teal-700 text-white border-teal-700'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
             >
               <History className="w-3.5 h-3.5" />
-              Sessions ({visibleHistorySessions.length})
+              {canViewAllCashiers ? 'Historique caisses' : 'Mes caisses'} (
+              {ownScopedSessions.length})
             </button>
+
+            {myOpenSession && (
+              <button
+                type="button"
+                onClick={() => handleDownloadSessionPdf(myOpenSession)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-teal-800 bg-white border border-teal-300 hover:bg-teal-50 rounded-lg cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                Journal PDF
+              </button>
+            )}
 
             {myOpenSession ? (
               <button
@@ -388,8 +558,16 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
                 Espèces attendues
               </span>
               <span className="font-mono font-bold text-teal-800 tabular-nums">
-                {formatCFA(activeTotals.expectedCashInDrawer)}
+                {formatCFA(
+                  activeTotals.expectedCashInDrawer + pendingInvoicesAmount
+                )}
               </span>
+              {pendingInvoicesAmount > 0 && (
+                <span className="text-[10px] text-amber-700 font-medium block leading-tight mt-0.5 tabular-nums">
+                  dont {formatCFA(pendingInvoicesAmount)} en attente (
+                  {pendingInvoicesCount} fact.)
+                </span>
+              )}
             </div>
             <div className="bg-white/80 rounded-lg px-3 py-2 border border-emerald-100 col-span-2 md:col-span-1">
               <span className="text-[10px] text-slate-500 block">
@@ -410,21 +588,175 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
       {/* History of Sessions */}
       {showHistory && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden no-print">
-          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="text-xs font-bold text-slate-900">
-              Historique des sessions — {poleLabel} ({visibleHistorySessions.length})
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowHistory(false)}
-              className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
-            >
-              Masquer
-            </button>
+          <div className="px-4 py-3 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold text-slate-900">
+                {canViewAllCashiers
+                  ? `Historique des caisses — ${poleLabel}`
+                  : `Historique de mes caisses — ${activeUser.fullName}`}{' '}
+                ({filteredHistorySessions.length})
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Consultez le détail des encaissements et téléchargez le journal
+                en PDF par session ou sur toute la période.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={filteredHistorySessions.length === 0}
+                onClick={handleDownloadHistoryPdf}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                Journal PDF (Historique)
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHistory(false)}
+                className="px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg cursor-pointer"
+              >
+                Masquer
+              </button>
+            </div>
           </div>
-          {visibleHistorySessions.length === 0 ? (
+
+          {/* Filters */}
+          <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-end gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: 'ALL', label: 'Tout' },
+                  { id: 'TODAY', label: 'Aujourd’hui' },
+                  { id: 'MONTH', label: 'Ce mois' },
+                  { id: 'PREV_MONTH', label: 'Mois précédent' },
+                  { id: 'CUSTOM', label: 'Personnalisée' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPeriodPreset(opt.id)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                    periodPreset === opt.id
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {periodPreset === 'CUSTOM' && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="date"
+                  value={customFrom}
+                  onChange={(e) => setCustomFrom(e.target.value)}
+                  className="px-2 py-1 text-[11px] bg-white border border-slate-300 rounded-md"
+                />
+                <span className="text-slate-400">au</span>
+                <input
+                  type="date"
+                  value={customTo}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                  className="px-2 py-1 text-[11px] bg-white border border-slate-300 rounded-md"
+                />
+              </div>
+            )}
+
+            <select
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(
+                  e.target.value as 'ALL' | 'Ouverte' | 'Clôturée'
+                )
+              }
+              className="px-2.5 py-1 text-[11px] bg-white border border-slate-300 rounded-md"
+            >
+              <option value="ALL">Tous statuts</option>
+              <option value="Ouverte">Ouvertes</option>
+              <option value="Clôturée">Clôturées</option>
+            </select>
+
+            {canViewAllCashiers && cashierOptions.length > 0 && (
+              <select
+                value={cashierFilterId}
+                onChange={(e) => setCashierFilterId(e.target.value)}
+                className="px-2.5 py-1 text-[11px] bg-white border border-slate-300 rounded-md"
+              >
+                <option value="ALL">Toutes les caissières</option>
+                {cashierOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Summary KPIs for Filtered History */}
+          {filteredHistorySessions.length > 0 && (
+            <div className="grid grid-cols-2 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-slate-200 border-b border-slate-200 bg-white text-xs">
+              <div className="px-4 py-2.5">
+                <span className="text-[10px] text-slate-500 block">
+                  Sessions affichées
+                </span>
+                <span className="font-mono font-bold text-slate-900">
+                  {historySummary.count}{' '}
+                  <span className="text-[10px] font-normal text-slate-500">
+                    ({historySummary.closedCount} clôturée(s))
+                  </span>
+                </span>
+              </div>
+              <div className="px-4 py-2.5">
+                <span className="text-[10px] text-slate-500 block">
+                  Total encaissé
+                </span>
+                <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                  {formatCFA(historySummary.totalCollected)}
+                </span>
+              </div>
+              <div className="px-4 py-2.5">
+                <span className="text-[10px] text-slate-500 block">
+                  Total espèces
+                </span>
+                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                  {formatCFA(historySummary.totalCash)}
+                </span>
+              </div>
+              <div className="px-4 py-2.5">
+                <span className="text-[10px] text-slate-500 block">
+                  Autres modes
+                </span>
+                <span className="font-mono font-bold text-slate-800 tabular-nums">
+                  {formatCFA(historySummary.totalOther)}
+                </span>
+              </div>
+              <div className="px-4 py-2.5 col-span-2 md:col-span-1">
+                <span className="text-[10px] text-slate-500 block">
+                  Écart cumulé
+                </span>
+                <span
+                  className={`font-mono font-bold tabular-nums ${
+                    historySummary.totalVariance === 0
+                      ? 'text-emerald-700'
+                      : historySummary.totalVariance > 0
+                      ? 'text-blue-700'
+                      : 'text-red-700'
+                  }`}
+                >
+                  {historySummary.totalVariance > 0 ? '+' : ''}
+                  {formatCFA(historySummary.totalVariance)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {filteredHistorySessions.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-500">
-              Aucune session enregistrée pour le moment.
+              Aucune session ne correspond aux critères sélectionnés.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -438,11 +770,11 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
                     <th className="py-2.5 px-4 text-right">Total encaissé</th>
                     <th className="py-2.5 px-4 text-right">Écart espèces</th>
                     <th className="py-2.5 px-4 text-right">Statut</th>
-                    <th className="py-2.5 px-4 text-right">Rapport</th>
+                    <th className="py-2.5 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {visibleHistorySessions.map((sess) => {
+                  {filteredHistorySessions.map((sess) => {
                     const live =
                       sess.status === 'Ouverte'
                         ? computeSessionTotals(sess, receipts)
@@ -454,7 +786,9 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
                       ? live.totalCollected
                       : sess.totalCollected;
                     const variance =
-                      sess.status === 'Clôturée' ? sess.cashVariance ?? 0 : null;
+                      sess.status === 'Clôturée'
+                        ? sess.cashVariance ?? 0
+                        : null;
                     return (
                       <tr key={sess.id} className="hover:bg-slate-50/60">
                         <td className="py-2.5 px-4 font-mono tabular-nums whitespace-nowrap">
@@ -513,18 +847,40 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
                           </span>
                         </td>
                         <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPreviewSession(
-                                live ? { ...sess, ...live } : sess
-                              )
-                            }
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md cursor-pointer"
-                          >
-                            <Printer className="w-3 h-3" />
-                            Z de caisse
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDetailSession(
+                                  live ? { ...sess, ...live } : sess
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              Détail
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadSessionPdf(sess)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-md cursor-pointer"
+                            >
+                              <FileDown className="w-3 h-3" />
+                              PDF
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewSession(
+                                  live ? { ...sess, ...live } : sess
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md cursor-pointer"
+                            >
+                              <Printer className="w-3 h-3" />
+                              Z
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -533,6 +889,157 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal: Session Detail & Receipt Journal */}
+      {detailSession && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+          <div className="w-full max-w-3xl max-h-[90vh] bg-white border border-slate-200 rounded-2xl shadow-xl flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Journal de la session {detailSession.id}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {detailSession.cashierName} · {poleLabel} · Du{' '}
+                  {detailSession.openedAt}
+                  {detailSession.closedAt
+                    ? ` au ${detailSession.closedAt}`
+                    : ' (En cours)'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadSessionPdf(detailSession)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  Journal PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailSession(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  <span className="text-[10px] text-slate-500 block">
+                    Fond initial
+                  </span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {formatCFA(detailSession.openingFloat)}
+                  </span>
+                </div>
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  <span className="text-[10px] text-slate-500 block">
+                    Espèces encaissées
+                  </span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {formatCFA(detailSession.totalCash)}
+                  </span>
+                </div>
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  <span className="text-[10px] text-slate-500 block">
+                    Autres modes
+                  </span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {formatCFA(
+                      detailSession.totalMobileMoney +
+                        detailSession.totalCard +
+                        detailSession.totalBankOrCheck
+                    )}
+                  </span>
+                </div>
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
+                  <span className="text-[10px] text-emerald-700 block">
+                    Total encaissé
+                  </span>
+                  <span className="font-mono font-bold text-emerald-800">
+                    {formatCFA(detailSession.totalCollected)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2 px-3">Reçu</th>
+                      <th className="py-2 px-3">Date / Heure</th>
+                      <th className="py-2 px-3">Facture</th>
+                      <th className="py-2 px-3">Patient</th>
+                      <th className="py-2 px-3">Mode</th>
+                      <th className="py-2 px-3 text-right">Montant</th>
+                      <th className="py-2 px-3 text-right">Statut</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {detailSessionReceipts.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="py-6 text-center text-slate-500"
+                        >
+                          Aucun encaissement rattaché à cette session.
+                        </td>
+                      </tr>
+                    ) : (
+                      detailSessionReceipts.map((r) => (
+                        <tr
+                          key={r.id}
+                          className={r.isCancelled ? 'bg-red-50/40' : ''}
+                        >
+                          <td className="py-2 px-3 font-mono font-bold text-teal-800">
+                            {r.id}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                            {r.paidAt}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[11px]">
+                            {r.invoiceId || '—'}
+                          </td>
+                          <td className="py-2 px-3 font-medium text-slate-900">
+                            {r.patientName || '—'}
+                          </td>
+                          <td className="py-2 px-3 text-slate-700">
+                            {r.paymentMethod}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right font-mono font-bold tabular-nums ${
+                              r.isCancelled
+                                ? 'text-slate-400 line-through'
+                                : 'text-slate-900'
+                            }`}
+                          >
+                            {formatCFA(r.amountDue)}
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            <span
+                              className={`font-semibold ${
+                                r.isCancelled
+                                  ? 'text-red-700'
+                                  : 'text-emerald-700'
+                              }`}
+                            >
+                              {r.isCancelled ? 'Annulé' : 'Valide'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -722,12 +1229,35 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
                 </div>
                 <div className="col-span-2 flex items-center justify-between">
                   <span className="font-sans font-semibold text-slate-900">
-                    Espèces attendues en tiroir (Fond + Espèces)
+                    Espèces attendues en tiroir (Fond + Espèces enc.)
                   </span>
                   <span className="text-sm font-bold text-teal-800">
                     {formatCFA(activeTotals.expectedCashInDrawer)}
                   </span>
                 </div>
+                {pendingInvoicesAmount > 0 && (
+                  <>
+                    <div className="col-span-2 flex items-center justify-between text-amber-800">
+                      <span className="font-sans font-medium">
+                        Factures en attente de règlement ({pendingInvoicesCount})
+                      </span>
+                      <span className="font-semibold">
+                        + {formatCFA(pendingInvoicesAmount)}
+                      </span>
+                    </div>
+                    <div className="col-span-2 pt-1.5 border-t border-dashed border-slate-300 flex items-center justify-between">
+                      <span className="font-sans font-semibold text-slate-700">
+                        Espèces attendues (incl. factures en attente)
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        {formatCFA(
+                          activeTotals.expectedCashInDrawer +
+                            pendingInvoicesAmount
+                        )}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -813,13 +1343,21 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden print:border-0 print:shadow-none">
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between print:hidden">
               <span className="text-xs font-bold text-slate-900">
-                Rapport Z de caisse — {previewSession.id}
+                Rapport Z — {previewSession.id}
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => handleDownloadSessionPdf(previewSession)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  Journal PDF
+                </button>
+                <button
+                  type="button"
                   onClick={handlePrintZReport}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   Imprimer
@@ -833,7 +1371,10 @@ export const CashierSessionPanel: React.FC<CashierSessionPanelProps> = ({
                 </button>
               </div>
             </div>
-            <div id="printable-z-report" className="p-6 space-y-3 text-xs text-slate-900">
+            <div
+              id="printable-z-report"
+              className="p-6 space-y-3 text-xs text-slate-900"
+            >
               <PrintableDocumentHeader
                 config={{
                   ...documentHeaderConfig,

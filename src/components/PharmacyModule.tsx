@@ -3532,16 +3532,28 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                 );
                 return {
                   id: rec.id,
+                  invoiceId: rec.pharmacyInvoiceId,
+                  patientId: rec.patientId,
+                  patientName: rec.patientName,
+                  referenceCode: rec.referenceCode,
                   cashierId: rec.cashierId,
                   cashierSessionId: rec.cashierSessionId,
                   cashierName: rec.cashierName,
                   paymentMethod: rec.paymentMethod,
                   amountDue: rec.amountDue,
+                  amountReceived: rec.amountReceived,
+                  changeReturned: rec.changeReturned,
                   paidAt: rec.paidAt,
+                  itemsSummary: rec.itemsSummary,
                   isCancelled: linked?.status === 'Annulée',
                 };
               })}
               documentHeaderConfig={documentHeaderConfig}
+              pendingInvoicesCount={pendingPharmacyInvoices.length}
+              pendingInvoicesAmount={pendingPharmacyInvoices.reduce(
+                (sum, inv) => sum + (Number(inv.patientPayable) || 0),
+                0
+              )}
               onOpenSession={onOpenCashierSession}
               onCloseSession={onCloseCashierSession}
             />
