@@ -227,6 +227,7 @@ const ALLOWED_STATE_COLLECTIONS = new Set<string>([
   'medicalCatalogActs',
   'medicalActCategories',
   'serviceDotations',
+  'cashierSessions',
 ]);
 
 function hashSessionToken(token: string): string {

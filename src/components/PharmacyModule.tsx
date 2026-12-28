@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -49,6 +49,7 @@ import {
   MedicationPriceTier,
   MedicationSupplierPrice,
   MonthlyStockClosing,
+  CashierSession,
   Patient,
   PharmacyInvoice,
   PharmacyReceipt,
@@ -80,6 +81,7 @@ import { PharmacyPatientBarcodeModal } from './PharmacyPatientBarcodeModal';
 import { PharmacyPriceTypesView } from './PharmacyPriceTypesView';
 import { PharmacyInsuranceBordereauView } from './PharmacyInsuranceBordereauView';
 import { PharmacyServiceDotationsView } from './PharmacyServiceDotationsView';
+import { CashierSessionPanel } from './CashierSessionPanel';
 import { StockExcelImportPayload } from '../utils/pharmacyExcelImport';
 import {
   printThermalTicket80mm,
@@ -106,6 +108,25 @@ interface PharmacyModuleProps {
   manualStockMovements: ManualStockMovement[];
   pharmacyInvoices: PharmacyInvoice[];
   pharmacyReceipts: PharmacyReceipt[];
+  cashierSessions?: CashierSession[];
+  onOpenCashierSession?: (session: CashierSession) => void;
+  onCloseCashierSession?: (
+    sessionId: string,
+    closingData: {
+      closedAt: string;
+      closedBy: string;
+      closingNote?: string;
+      receiptsCount: number;
+      totalCollected: number;
+      totalCash: number;
+      totalMobileMoney: number;
+      totalCard: number;
+      totalBankOrCheck: number;
+      expectedCashInDrawer: number;
+      countedCashInDrawer: number;
+      cashVariance: number;
+    }
+  ) => void;
   insuranceProviders: InsuranceProvider[];
   insuranceBordereaux: InsuranceBordereau[];
   dispensations: DispensationRecord[];
@@ -175,6 +196,9 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   manualStockMovements,
   pharmacyInvoices,
   pharmacyReceipts,
+  cashierSessions = [],
+  onOpenCashierSession,
+  onCloseCashierSession,
   insuranceProviders,
   insuranceBordereaux,
   dispensations,
@@ -271,9 +295,19 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   const canCancelValidatedInvoice =
     activeUser.userRole === 'pharmacie' ||
     activeUser.userRole === 'pgp' ||
-    activeUser.userRole === 'caissiere' ||
     activeUser.userRole === 'gerant' ||
     activeUser.userRole === 'admin';
+
+  const activePharmacyCashierSession = useMemo(
+    () =>
+      cashierSessions.find(
+        (s) =>
+          s.pole === 'pharmacie' &&
+          s.cashierId === activeUser.id &&
+          s.status === 'Ouverte'
+      ) || null,
+    [cashierSessions, activeUser.id]
+  );
 
   // ============================================================================
   // SOUS-MENU 1 : FACTURATION (Journal des Factures & Nouvelle Facture)
@@ -1337,6 +1371,12 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
   const handleSettleAtPharmacyCashier = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePendingInvoice) return;
+    if (!activePharmacyCashierSession) {
+      setCashierPaymentError(
+        'Ouvrez d’abord votre session de caisse pharmacie pour pouvoir enregistrer cet encaissement.'
+      );
+      return;
+    }
 
     const amountNumeric = Number(cashierAmountReceived);
     if (
@@ -1390,6 +1430,8 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       amountDue: activePendingInvoice.patientPayable,
       amountReceived: effectiveReceived,
       changeReturned,
+      cashierId: activeUser.id,
+      cashierSessionId: activePharmacyCashierSession.id,
       cashierName: pharmacyCashierName,
       referenceCode: `${prefix}-${nextRecNum}`,
       itemsSummary:
@@ -3474,10 +3516,37 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
       )}
 
       {/* ==========================================================================
-          SOUS-MENU 2 : CAISSE (Service Caisse Pharmacie & Reçus RPH — SANS FACTURATION)
+          SOUS-MENU 2 : CAISSE (Service Caisse Pharmacie & Reçus RPH — SANS FACTURATION NI ANNULATION)
           ========================================================================== */}
       {activeSubTab === 'caisse' && (
-        <div className="space-y-8">
+        <div className="space-y-6">
+          {onOpenCashierSession && onCloseCashierSession && (
+            <CashierSessionPanel
+              pole="pharmacie"
+              poleLabel="Caisse Pharmacie"
+              activeUser={activeUser}
+              sessions={cashierSessions}
+              receipts={pharmacyReceipts.map((rec) => {
+                const linked = pharmacyInvoices.find(
+                  (inv) => inv.id === rec.pharmacyInvoiceId
+                );
+                return {
+                  id: rec.id,
+                  cashierId: rec.cashierId,
+                  cashierSessionId: rec.cashierSessionId,
+                  cashierName: rec.cashierName,
+                  paymentMethod: rec.paymentMethod,
+                  amountDue: rec.amountDue,
+                  paidAt: rec.paidAt,
+                  isCancelled: linked?.status === 'Annulée',
+                };
+              })}
+              documentHeaderConfig={documentHeaderConfig}
+              onOpenSession={onOpenCashierSession}
+              onCloseSession={onCloseCashierSession}
+            />
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left: Queue of Pharmacy Invoices waiting at the Pharmacy Cashier (Read/Settle Only) */}
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -3598,29 +3667,13 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                           </p>
                         </div>
 
-                        <div className="text-right shrink-0 space-y-1.5">
-                          <div>
-                            <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                              {formatCFA(inv.patientPayable)}
-                            </span>
-                            <p className="text-[11px] text-amber-700 mt-0.5">
-                              À régler en caisse
-                            </p>
-                          </div>
-                          {canCancelValidatedInvoice && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setCancelTargetInvoice(inv);
-                                setCancelReasonInput('');
-                              }}
-                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Ban className="w-3 h-3" />
-                              Annuler
-                            </button>
-                          )}
+                        <div className="text-right shrink-0">
+                          <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                            {formatCFA(inv.patientPayable)}
+                          </span>
+                          <p className="text-[11px] text-amber-700 mt-0.5">
+                            À régler en caisse
+                          </p>
                         </div>
                       </div>
                     );
@@ -3846,27 +3899,26 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                     </div>
                   )}
 
-                  <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-xs text-slate-500">
-                      Caissier : <strong>{pharmacyCashierName}</strong>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      {canCancelValidatedInvoice && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCancelTargetInvoice(activePendingInvoice);
-                            setCancelReasonInput('');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                        >
-                          <Ban className="w-4 h-4" />
-                          Annuler la facture
-                        </button>
-                      )}
+                  <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                    {!activePharmacyCashierSession && (
+                      <div className="px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-[11px] font-medium text-amber-900">
+                        Session de caisse fermée : ouvrez d’abord votre caisse
+                        pharmacie ci-dessus pour valider cet encaissement.
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs text-slate-500">
+                        Caissière : <strong>{pharmacyCashierName}</strong>
+                        {activePharmacyCashierSession && (
+                          <span className="ml-1.5 font-mono text-[11px] text-emerald-700">
+                            · {activePharmacyCashierSession.id}
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="submit"
-                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+                        disabled={!activePharmacyCashierSession}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
                       >
                         <Banknote className="w-4 h-4" />
                         Encaisser, Émettre le Reçu & Décrémenter les Stocks
@@ -3940,6 +3992,12 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                           <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
                             {rec.paidAt} · {rec.paymentMethod}
                           </p>
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            Caissière : <strong>{rec.cashierName}</strong>
+                            {rec.cashierSessionId
+                              ? ` · ${rec.cashierSessionId}`
+                              : ''}
+                          </p>
                         </div>
 
                         <div className="text-right shrink-0">
@@ -4010,33 +4068,16 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                           {isSelectedReceiptCancelled ? ' (Annulé)' : ''}
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {!isSelectedReceiptCancelled &&
-                          linkedInvoice &&
-                          canCancelValidatedInvoice && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCancelTargetInvoice(linkedInvoice);
-                                setCancelReasonInput('');
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg cursor-pointer"
-                            >
-                              <Ban className="w-3.5 h-3.5 shrink-0" />
-                              Annuler la facture
-                            </button>
-                          )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            printThermalTicket80mm(documentHeaderConfig)
-                          }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
-                        >
-                          <Printer className="w-3.5 h-3.5 shrink-0" />
-                          Imprimer Ticket 80 mm
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          printThermalTicket80mm(documentHeaderConfig)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 shrink-0" />
+                        Imprimer Ticket 80 mm
+                      </button>
                     </div>
 
                     <div className="bg-slate-100/80 border border-slate-200 rounded-xl py-6 px-4 flex justify-center print:bg-white print:border-0 print:p-0">
@@ -4098,9 +4139,17 @@ export const PharmacyModule: React.FC<PharmacyModuleProps> = ({
                           </div>
                           {selectedReceipt.cashierName && (
                             <div className="flex justify-between gap-2">
-                              <span className="text-slate-500">Caisse :</span>
+                              <span className="text-slate-500">Caissière :</span>
                               <span className="text-right text-slate-900 truncate">
                                 {selectedReceipt.cashierName}
+                              </span>
+                            </div>
+                          )}
+                          {selectedReceipt.cashierSessionId && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-slate-500">Session :</span>
+                              <span className="text-right text-slate-900">
+                                {selectedReceipt.cashierSessionId}
                               </span>
                             </div>
                           )}

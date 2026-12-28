@@ -19,6 +19,7 @@ import {
 import {
   ActiveUserProfile,
   BureauEntreeSubTab,
+  CashierSession,
   DocumentHeaderConfig,
   Invoice,
   InvoiceItem,
@@ -38,6 +39,7 @@ import {
 } from '../utils/documentLayoutEngine';
 import { PrintableDocumentHeader } from './PrintableDocumentHeader';
 import { MedicalCatalogActsModal } from './MedicalCatalogActsModal';
+import { CashierSessionPanel } from './CashierSessionPanel';
 
 interface BillingCashierModuleProps {
   activeSubTab: BureauEntreeSubTab;
@@ -63,6 +65,25 @@ interface BillingCashierModuleProps {
   onCreateInvoice: (invoice: Invoice) => void;
   onProcessPayment: (invoiceId: string, receipt: Receipt) => void;
   onCancelInvoice?: (invoiceId: string, cancelledBy: string, reason: string) => void;
+  cashierSessions?: CashierSession[];
+  onOpenCashierSession?: (session: CashierSession) => void;
+  onCloseCashierSession?: (
+    sessionId: string,
+    closingData: {
+      closedAt: string;
+      closedBy: string;
+      closingNote?: string;
+      receiptsCount: number;
+      totalCollected: number;
+      totalCash: number;
+      totalMobileMoney: number;
+      totalCard: number;
+      totalBankOrCheck: number;
+      expectedCashInDrawer: number;
+      countedCashInDrawer: number;
+      cashVariance: number;
+    }
+  ) => void;
 }
 
 export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
@@ -86,6 +107,9 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   onCreateInvoice,
   onProcessPayment,
   onCancelInvoice,
+  cashierSessions = [],
+  onOpenCashierSession,
+  onCloseCashierSession,
 }) => {
   const [showActsModal, setShowActsModal] = useState(false);
   const [actsModalInitialLabel, setActsModalInitialLabel] = useState('');
@@ -150,6 +174,20 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
     pendingInvoices[0]?.patientPayable || 0
   );
   const cashierName = `${activeUser.fullName} (${activeUser.counterLabel})`;
+  const canCancelInvoice =
+    Boolean(onCancelInvoice) &&
+    activeUser.userRole !== 'caissiere' &&
+    activeUser.service !== 'caisse';
+  const activeCashierSession = useMemo(
+    () =>
+      cashierSessions.find(
+        (s) =>
+          s.pole === 'bureau_entree' &&
+          s.cashierId === activeUser.id &&
+          s.status === 'Ouverte'
+      ) || null,
+    [cashierSessions, activeUser.id]
+  );
 
   // Selected Receipt for preview & print
   const [selectedReceiptId, setSelectedReceiptId] = useState<string>(
@@ -536,6 +574,12 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
   const handleSettleInvoiceAndGenerateReceipt = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePendingInvoice) return;
+    if (!activeCashierSession) {
+      setCashierNotice(
+        'Ouvrez d’abord votre session de caisse pour pouvoir enregistrer cet encaissement.'
+      );
+      return;
+    }
 
     const effectiveReceived = Math.max(
       amountReceived,
@@ -567,6 +611,8 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
       amountDue: activePendingInvoice.patientPayable,
       amountReceived: effectiveReceived,
       changeReturned,
+      cashierId: activeUser.id,
+      cashierSessionId: activeCashierSession.id,
       cashierName,
       referenceCode: `${methodPrefix}-20261103-${nextRecNum}`,
       itemsSummary:
@@ -578,6 +624,9 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
 
     onProcessPayment(activePendingInvoice.id, newReceipt);
     setSelectedReceiptId(newReceipt.id);
+    setCashierNotice(
+      `Encaissement validé — Reçu ${newReceipt.id} rattaché à ${activeUser.fullName} (session ${activeCashierSession.id}).`
+    );
   };
 
   const selectedReceipt =
@@ -1316,7 +1365,7 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                             )}
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            {!isCancelled && onCancelInvoice ? (
+                            {!isCancelled && canCancelInvoice ? (
                               <button
                                 type="button"
                                 onClick={() => handleOpenCancelInvoiceModal(inv)}
@@ -1342,9 +1391,35 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
         </div>
       )}
 
-      {/* SERVICE 2 : CAISSE BUREAU D'ENTRÉE (ENCAISSEMENT & REÇUS — SANS FACTURATION) */}
+      {/* SERVICE 2 : CAISSE BUREAU D'ENTRÉE (ENCAISSEMENT & REÇUS — SANS FACTURATION NI ANNULATION) */}
       {activeSubTab === 'caisse' && (
-        <div className="space-y-8">
+        <div className="space-y-6">
+          {onOpenCashierSession && onCloseCashierSession && (
+            <CashierSessionPanel
+              pole="bureau_entree"
+              poleLabel="Caisse Bureau d’entrée"
+              activeUser={activeUser}
+              sessions={cashierSessions}
+              receipts={receipts.map((rec) => {
+                const linked = invoices.find((inv) => inv.id === rec.invoiceId);
+                return {
+                  id: rec.id,
+                  cashierId: rec.cashierId,
+                  cashierSessionId: rec.cashierSessionId,
+                  cashierName: rec.cashierName,
+                  paymentMethod: rec.paymentMethod,
+                  amountDue: rec.amountDue,
+                  paidAt: rec.paidAt,
+                  isCancelled:
+                    rec.status === 'Annulé' || linked?.status === 'Annulée',
+                };
+              })}
+              documentHeaderConfig={documentHeaderConfig}
+              onOpenSession={onOpenCashierSession}
+              onCloseSession={onCloseCashierSession}
+            />
+          )}
+
           {cashierNotice && (
             <div className="px-4 py-3 bg-teal-50 border border-teal-200 rounded-xl flex items-center justify-between gap-4 text-xs text-teal-950 no-print">
               <div className="flex items-center gap-2.5">
@@ -1442,28 +1517,13 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                         </p>
                       </div>
 
-                      <div className="text-right shrink-0 space-y-1.5">
-                        <div>
-                          <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                            {formatCFA(inv.patientPayable)}
-                          </span>
-                          <p className="text-[11px] text-amber-700 mt-0.5">
-                            Net à encaisser
-                          </p>
-                        </div>
-                        {onCancelInvoice && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleOpenCancelInvoiceModal(inv);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Ban className="w-3 h-3" />
-                            Annuler
-                          </button>
-                        )}
+                      <div className="text-right shrink-0">
+                        <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                          {formatCFA(inv.patientPayable)}
+                        </span>
+                        <p className="text-[11px] text-amber-700 mt-0.5">
+                          Net à encaisser
+                        </p>
                       </div>
                     </div>
                   );
@@ -1627,26 +1687,26 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs text-slate-500">
-                    Caissier(ère) : <strong>{cashierName}</strong>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {onCancelInvoice && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleOpenCancelInvoiceModal(activePendingInvoice)
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Ban className="w-4 h-4" />
-                        Annuler la facture
-                      </button>
-                    )}
+                <div className="pt-2 border-t border-slate-200 space-y-2.5">
+                  {!activeCashierSession && (
+                    <div className="px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-[11px] font-medium text-amber-900">
+                      Session de caisse fermée : ouvrez d’abord votre caisse
+                      ci-dessus pour valider cet encaissement.
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-slate-500">
+                      Caissière : <strong>{cashierName}</strong>
+                      {activeCashierSession && (
+                        <span className="ml-1.5 font-mono text-[11px] text-emerald-700">
+                          · {activeCashierSession.id}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+                      disabled={!activeCashierSession}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
                     >
                       <Banknote className="w-4 h-4" />
                       Valider l’encaissement & Émettre le Reçu automatisé
@@ -1720,6 +1780,10 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                         <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
                           {rec.paidAt} · {rec.paymentMethod}
                         </p>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          Caissière : <strong>{rec.cashierName}</strong>
+                          {rec.cashierSessionId ? ` · ${rec.cashierSessionId}` : ''}
+                        </p>
                       </div>
 
                       <div className="text-right shrink-0">
@@ -1792,32 +1856,16 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                         {isSelectedReceiptCancelled ? ' (Annulé)' : ''}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!isSelectedReceiptCancelled &&
-                        linkedInvoice &&
-                        onCancelInvoice && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleOpenCancelInvoiceModal(linkedInvoice)
-                            }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg cursor-pointer"
-                          >
-                            <Ban className="w-3.5 h-3.5 shrink-0" />
-                            Annuler la facture
-                          </button>
-                        )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          printThermalTicket80mm(documentHeaderConfig)
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
-                      >
-                        <Printer className="w-3.5 h-3.5 shrink-0" />
-                        Imprimer Ticket 80 mm
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printThermalTicket80mm(documentHeaderConfig)
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5 shrink-0" />
+                      Imprimer Ticket 80 mm
+                    </button>
                   </div>
 
                   <div className="bg-slate-100/80 border border-slate-200 rounded-xl py-6 px-4 flex justify-center print:bg-white print:border-0 print:p-0">
@@ -1893,9 +1941,17 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                         )}
                         {selectedReceipt.cashierName && (
                           <div className="flex justify-between gap-2">
-                            <span className="text-slate-500">Caisse :</span>
+                            <span className="text-slate-500">Caissière :</span>
                             <span className="text-right text-slate-900 truncate">
                               {selectedReceipt.cashierName}
+                            </span>
+                          </div>
+                        )}
+                        {selectedReceipt.cashierSessionId && (
+                          <div className="flex justify-between gap-2">
+                            <span className="text-slate-500">Session :</span>
+                            <span className="text-right text-slate-900">
+                              {selectedReceipt.cashierSessionId}
                             </span>
                           </div>
                         )}

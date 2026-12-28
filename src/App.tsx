@@ -26,6 +26,7 @@ import {
   Appointment,
   AuthenticatedSession,
   BureauEntreeSubTab,
+  CashierSession,
   DispensationRecord,
   DocumentHeaderConfig,
   GoodsReceipt,
@@ -913,6 +914,18 @@ export default function App() {
     }
   );
 
+  const [cashierSessions, setCashierSessions] = useState<CashierSession[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) return JSON.parse(saved).cashierSessions || [];
+      } catch {
+        // ignore
+      }
+      return [];
+    }
+  );
+
   const [pharmacyInsuranceBordereaux, setPharmacyInsuranceBordereaux] =
     useState<InsuranceBordereau[]>(() => {
       try {
@@ -1082,6 +1095,7 @@ export default function App() {
     medications,
     pharmacyInvoices,
     pharmacyReceipts,
+    cashierSessions,
     pharmacyInsuranceBordereaux,
     dispensations,
     threads,
@@ -1208,6 +1222,7 @@ export default function App() {
     applyArray<MedicationBatch>('medications', setMedications);
     applyArray<PharmacyInvoice>('pharmacyInvoices', setPharmacyInvoices);
     applyArray<PharmacyReceipt>('pharmacyReceipts', setPharmacyReceipts);
+    applyArray<CashierSession>('cashierSessions', setCashierSessions);
     applyArray<InsuranceBordereau>(
       'pharmacyInsuranceBordereaux',
       setPharmacyInsuranceBordereaux
@@ -1695,6 +1710,7 @@ export default function App() {
       medications,
       pharmacyInvoices,
       pharmacyReceipts,
+      cashierSessions,
       pharmacyInsuranceBordereaux,
       dispensations,
       threads,
@@ -1760,7 +1776,7 @@ export default function App() {
       void flushRemoteSync();
     }, 250);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession, isOfflineSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, serviceDotations, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig, hospitalServices, medicalCatalogActs, medicalActCategories]);
+  }, [authSession, isOfflineSession, patients, insuranceProviders, practitioners, admissions, appointments, invoices, receipts, storageLocations, medicationCatalog, pharmacySuppliers, goodsReceipts, stockTransfers, serviceDotations, stockInventories, monthlyStockClosings, manualStockMovements, medications, pharmacyInvoices, pharmacyReceipts, cashierSessions, pharmacyInsuranceBordereaux, dispensations, threads, monthlyStats, documentHeaderConfig, patientCounterConfig, hospitalServices, medicalCatalogActs, medicalActCategories]);
 
   // Real-time Server-Sent Events (SSE) stream + same-browser multi-tab storage sync
   useEffect(() => {
@@ -2710,6 +2726,40 @@ export default function App() {
     }
   };
 
+  const handleOpenCashierSession = (session: CashierSession) => {
+    setCashierSessions((prev) => [session, ...prev]);
+  };
+
+  const handleCloseCashierSession = (
+    sessionId: string,
+    closingData: {
+      closedAt: string;
+      closedBy: string;
+      closingNote?: string;
+      receiptsCount: number;
+      totalCollected: number;
+      totalCash: number;
+      totalMobileMoney: number;
+      totalCard: number;
+      totalBankOrCheck: number;
+      expectedCashInDrawer: number;
+      countedCashInDrawer: number;
+      cashVariance: number;
+    }
+  ) => {
+    setCashierSessions((prev) =>
+      prev.map((sess) =>
+        sess.id === sessionId
+          ? {
+              ...sess,
+              status: 'Clôturée',
+              ...closingData,
+            }
+          : sess
+      )
+    );
+  };
+
   // Pharmacy Entity 1 (Service Facturation des Médicaments) & Entity 2 (Service Caisse Pharmacie)
   const handleSaveDraftPharmacyInvoice = (invoice: PharmacyInvoice) => {
     const draftInvoice: PharmacyInvoice = {
@@ -3639,6 +3689,7 @@ export default function App() {
       setMedications([]);
       setPharmacyInvoices([]);
       setPharmacyReceipts([]);
+      setCashierSessions([]);
       setPharmacyInsuranceBordereaux([]);
       setDispensations([]);
       setThreads([]);
@@ -4361,6 +4412,9 @@ export default function App() {
                 onCreateInvoice={handleCreateInvoice}
                 onProcessPayment={handleProcessPayment}
                 onCancelInvoice={handleCancelInvoice}
+                cashierSessions={cashierSessions}
+                onOpenCashierSession={handleOpenCashierSession}
+                onCloseCashierSession={handleCloseCashierSession}
               />
             )}
 
@@ -4385,6 +4439,9 @@ export default function App() {
               manualStockMovements={manualStockMovements}
               pharmacyInvoices={pharmacyInvoices}
               pharmacyReceipts={pharmacyReceipts}
+              cashierSessions={cashierSessions}
+              onOpenCashierSession={handleOpenCashierSession}
+              onCloseCashierSession={handleCloseCashierSession}
               insuranceProviders={insuranceProviders}
               insuranceBordereaux={pharmacyInsuranceBordereaux}
               dispensations={dispensations}

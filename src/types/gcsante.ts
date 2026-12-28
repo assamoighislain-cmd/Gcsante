@@ -300,6 +300,8 @@ export interface Receipt {
   amountDue: number;
   amountReceived: number;
   changeReturned: number;
+  cashierId?: string;
+  cashierSessionId?: string;
   cashierName: string;
   referenceCode: string;
   itemsSummary: string;
@@ -307,6 +309,32 @@ export interface Receipt {
   cancelledAt?: string;
   cancelledBy?: string;
   cancellationReason?: string;
+}
+
+export type CashierSessionPole = 'bureau_entree' | 'pharmacie';
+
+export interface CashierSession {
+  id: string;
+  pole: CashierSessionPole;
+  cashierId: string;
+  cashierName: string;
+  counterLabel: string;
+  status: 'Ouverte' | 'Clôturée';
+  openedAt: string;
+  openingFloat: number;
+  openingNote?: string;
+  closedAt?: string;
+  closedBy?: string;
+  closingNote?: string;
+  receiptsCount: number;
+  totalCollected: number;
+  totalCash: number;
+  totalMobileMoney: number;
+  totalCard: number;
+  totalBankOrCheck: number;
+  expectedCashInDrawer: number;
+  countedCashInDrawer?: number;
+  cashVariance?: number;
 }
 
 export type MedicationCategory =
@@ -685,6 +713,8 @@ export interface PharmacyReceipt {
   amountDue: number;
   amountReceived: number;
   changeReturned: number;
+  cashierId?: string;
+  cashierSessionId?: string;
   cashierName: string;
   referenceCode: string;
   itemsSummary: string;

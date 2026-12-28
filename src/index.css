@@ -66,4 +66,22 @@
     font-size: 10.5px !important;
     line-height: 1.3 !important;
   }
+  body.printing-z-report #printable-document,
+  body.printing-z-report #printable-document * {
+    visibility: hidden !important;
+  }
+  body.printing-z-report #printable-z-report,
+  body.printing-z-report #printable-z-report * {
+    visibility: visible !important;
+  }
+  body.printing-z-report #printable-z-report {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: 100%;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+  }
 }
