@@ -64,50 +64,96 @@ export const PrintableDocumentHeader: React.FC<PrintableDocumentHeaderProps> = (
               {config.logoAcronym || 'GC'}
             </div>
           )}
-          <div>
+          <div className={isTicket ? 'w-full' : ''}>
             <div
               className={`font-bold tracking-tight text-slate-900 ${
-                isTicket ? 'text-sm' : 'text-base sm:text-lg'
+                isTicket ? 'text-[13px] leading-tight uppercase' : 'text-base sm:text-lg'
               }`}
             >
               {config.facilityName}
             </div>
-            {config.facilitySubtitle && (
-              <p
-                className={`font-medium text-slate-700 mt-0.5 ${
-                  isTicket ? 'text-[10px]' : 'text-xs'
-                }`}
-              >
+            {config.facilitySubtitle && !isTicket && (
+              <p className="font-medium text-slate-700 mt-0.5 text-xs">
                 {config.facilitySubtitle}
               </p>
             )}
             <p
               className={`${palette.textClass} font-semibold mt-0.5 ${
-                isTicket ? 'text-[10px]' : 'text-xs'
+                isTicket ? 'text-[9.5px]' : 'text-xs'
               }`}
             >
               {serviceSubtitle}
             </p>
             <div
-              className={`text-slate-600 mt-1 space-y-0.5 ${
-                isTicket ? 'text-[9px]' : 'text-[11px]'
+              className={`mt-1.5 space-y-0.5 ${
+                isTicket ? 'text-[9.5px] leading-snug text-slate-800' : 'text-[11px] text-slate-600'
               }`}
             >
-              {config.address && <p>{config.address}</p>}
-              <p className="font-mono tabular-nums text-slate-600">
-                {config.phoneStandard && `Tél : ${config.phoneStandard}`}
-                {config.phoneStandard && config.phoneEmergency && ' · '}
-                {config.phoneEmergency && config.phoneEmergency}
-              </p>
-              {(config.email || config.licenseNumber) && (
+              {config.address && (
+                <p>
+                  {isTicket && (
+                    <span className="font-semibold text-slate-900">Adresse : </span>
+                  )}
+                  {config.address}
+                </p>
+              )}
+              {(config.phoneStandard || config.phoneEmergency) && (
+                isTicket ? (
+                  <>
+                    {config.phoneStandard && (
+                      <p className="font-mono tabular-nums text-slate-800">
+                        <span className="font-sans font-semibold text-slate-900">Tél : </span>
+                        {config.phoneStandard}
+                      </p>
+                    )}
+                    {config.phoneEmergency && (
+                      <p className="font-mono tabular-nums text-slate-800">
+                        {/urgence/i.test(config.phoneEmergency) ? (
+                          config.phoneEmergency
+                        ) : (
+                          <>
+                            <span className="font-sans font-semibold text-slate-900">Urgences : </span>
+                            {config.phoneEmergency}
+                          </>
+                        )}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="font-mono tabular-nums text-slate-600">
+                    {config.phoneStandard && `Tél : ${config.phoneStandard}`}
+                    {config.phoneStandard && config.phoneEmergency && ' · '}
+                    {config.phoneEmergency && config.phoneEmergency}
+                  </p>
+                )
+              )}
+              {config.email && (
                 <p
-                  className={`font-mono tabular-nums text-slate-500 ${
-                    isTicket ? 'text-[8px]' : 'text-[10px]'
+                  className={`font-mono tabular-nums ${
+                    isTicket ? 'text-[9px] text-slate-700 break-words' : 'text-[10px] text-slate-500'
                   }`}
                 >
-                  {config.email}
-                  {config.email && config.licenseNumber && ' · '}
-                  {config.licenseNumber}
+                  {isTicket ? (
+                    <>
+                      <span className="font-sans font-semibold text-slate-900">Contact : </span>
+                      {config.email}
+                    </>
+                  ) : (
+                    config.email
+                  )}
+                </p>
+              )}
+              {config.licenseNumber && (
+                <p
+                  className={`font-mono tabular-nums ${
+                    isTicket
+                      ? 'text-[9px] font-semibold text-slate-900 pt-0.5'
+                      : 'text-[10.5px] font-semibold text-slate-700'
+                  }`}
+                >
+                  {/agr[eé]ment/i.test(config.licenseNumber)
+                    ? config.licenseNumber
+                    : `N° Agrément : ${config.licenseNumber}`}
                 </p>
               )}
             </div>
