@@ -34,8 +34,15 @@ interface UsersManagementModuleProps {
 
 type CashierPole = 'bureau_entree' | 'pharmacie';
 
+type DisplayRoleKey =
+  | 'gerant'
+  | 'pharmacie'
+  | 'pgp'
+  | 'caissiere_bureau_entree'
+  | 'caissiere_pharmacie';
+
 const ROLE_OPTIONS: {
-  id: OperationalUserRole;
+  id: DisplayRoleKey;
   label: string;
   shortDesc: string;
   serviceSummary: string;
@@ -63,15 +70,47 @@ const ROLE_OPTIONS: {
     icon: Warehouse,
   },
   {
-    id: 'caissiere',
-    label: 'Caissière',
-    shortDesc: 'Encaissement & délivrance de reçus uniquement (sans Facturation)',
-    serviceSummary: 'Service Caisse (Bureau d’entrée ou Pharmacie)',
+    id: 'caissiere_bureau_entree',
+    label: 'Caissière Bureau d’entrée',
+    shortDesc: 'Encaissement des actes médicaux & délivrance de reçus au Bureau d’entrée (sans Facturation)',
+    serviceSummary: 'Bureau d’entrée · Service Caisse',
+    icon: Building2,
+  },
+  {
+    id: 'caissiere_pharmacie',
+    label: 'Caissière Pharmacie',
+    shortDesc: 'Encaissement des médicaments & délivrance de reçus à la Pharmacie (sans Facturation)',
+    serviceSummary: 'Pharmacie · Service Caisse',
     icon: Wallet,
   },
 ];
 
-function getRoleLabel(role: OperationalUserRole): string {
+function getDisplayRoleKey(
+  role: OperationalUserRole,
+  pole?: string
+): DisplayRoleKey {
+  if (role === 'caissiere') {
+    return pole === 'pharmacie'
+      ? 'caissiere_pharmacie'
+      : 'caissiere_bureau_entree';
+  }
+  return role;
+}
+
+function displayRoleToPayload(key: DisplayRoleKey): {
+  userRole: OperationalUserRole;
+  pole?: CashierPole;
+} {
+  if (key === 'caissiere_bureau_entree') {
+    return { userRole: 'caissiere', pole: 'bureau_entree' };
+  }
+  if (key === 'caissiere_pharmacie') {
+    return { userRole: 'caissiere', pole: 'pharmacie' };
+  }
+  return { userRole: key };
+}
+
+function getRoleLabel(role: OperationalUserRole, pole?: string): string {
   switch (role) {
     case 'gerant':
       return 'Gérant';
@@ -80,7 +119,9 @@ function getRoleLabel(role: OperationalUserRole): string {
     case 'pgp':
       return 'PGP';
     case 'caissiere':
-      return 'Caissière';
+      return pole === 'pharmacie'
+        ? 'Caissière Pharmacie'
+        : 'Caissière Bureau d’entrée';
   }
 }
 
@@ -107,9 +148,7 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
   onUsersChanged,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'ALL' | OperationalUserRole>(
-    'ALL'
-  );
+  const [roleFilter, setRoleFilter] = useState<'ALL' | DisplayRoleKey>('ALL');
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -122,8 +161,7 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [userRole, setUserRole] = useState<OperationalUserRole>('pgp');
-  const [cashierPole, setCashierPole] = useState<CashierPole>('bureau_entree');
+  const [selectedRoleKey, setSelectedRoleKey] = useState<DisplayRoleKey>('pgp');
   const [counterLabel, setCounterLabel] = useState('');
   const [selectedLocationIds, setSelectedLocationIds] = useState<string[]>(
     storageLocations[0] ? [storageLocations[0].id] : []
@@ -137,8 +175,7 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
     setEmail('');
     setPassword('');
     setShowPassword(false);
-    setUserRole('pgp');
-    setCashierPole('bureau_entree');
+    setSelectedRoleKey('pgp');
     setCounterLabel('');
     setSelectedLocationIds(
       storageLocations[0] ? [storageLocations[0].id] : []
@@ -153,8 +190,7 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
     setEmail(user.email);
     setPassword('');
     setShowPassword(false);
-    setUserRole(user.userRole);
-    setCashierPole(user.pole === 'pharmacie' ? 'pharmacie' : 'bureau_entree');
+    setSelectedRoleKey(getDisplayRoleKey(user.userRole, user.pole));
     setCounterLabel(user.counterLabel);
     setSelectedLocationIds(
       user.allowedStorageLocationIds.length > 0
@@ -182,6 +218,7 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
     setFormError(null);
     setActionError(null);
 
+    const { userRole, pole } = displayRoleToPayload(selectedRoleKey);
     const needsLocations = userRole === 'pharmacie';
     if (needsLocations && selectedLocationIds.length === 0) {
       setFormError(
@@ -217,7 +254,7 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
             email: email.trim().toLowerCase(),
             password,
             userRole,
-            pole: userRole === 'caissiere' ? cashierPole : undefined,
+            pole,
             counterLabel: counterLabel.trim(),
             allowedStorageLocationIds: needsLocations
               ? selectedLocationIds
@@ -237,14 +274,15 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
         setModalOpen(false);
         setNotice(
           `Compte créé pour ${data.user.fullName} (${data.user.email}) — Rôle : ${getRoleLabel(
-            data.user.userRole
+            data.user.userRole,
+            data.user.pole
           )} (${getAssignmentLabel(data.user)}).`
         );
       } else {
         const payload: Record<string, unknown> = {
           fullName: fullName.trim(),
           userRole,
-          pole: userRole === 'caissiere' ? cashierPole : undefined,
+          pole,
           counterLabel: counterLabel.trim(),
           allowedStorageLocationIds: needsLocations ? selectedLocationIds : [],
         };
@@ -275,7 +313,8 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
         setModalOpen(false);
         setNotice(
           `Rôle et affectation mis à jour pour ${data.user.fullName} — ${getRoleLabel(
-            data.user.userRole
+            data.user.userRole,
+            data.user.pole
           )} (${getAssignmentLabel(data.user)}).`
         );
       }
@@ -343,14 +382,19 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
   };
 
   const filteredUsers = users.filter((u) => {
-    if (roleFilter !== 'ALL' && u.userRole !== roleFilter) return false;
+    if (
+      roleFilter !== 'ALL' &&
+      getDisplayRoleKey(u.userRole, u.pole) !== roleFilter
+    ) {
+      return false;
+    }
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
       u.fullName.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
       u.counterLabel.toLowerCase().includes(q) ||
-      getRoleLabel(u.userRole).toLowerCase().includes(q) ||
+      getRoleLabel(u.userRole, u.pole).toLowerCase().includes(q) ||
       u.id.toLowerCase().includes(q)
     );
   });
@@ -358,7 +402,12 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
   const gerantCount = users.filter((u) => u.userRole === 'gerant').length;
   const pharmacieCount = users.filter((u) => u.userRole === 'pharmacie').length;
   const pgpCount = users.filter((u) => u.userRole === 'pgp').length;
-  const caissiereCount = users.filter((u) => u.userRole === 'caissiere').length;
+  const caissiereBeCount = users.filter(
+    (u) => u.userRole === 'caissiere' && u.pole !== 'pharmacie'
+  ).length;
+  const caissierePhCount = users.filter(
+    (u) => u.userRole === 'caissiere' && u.pole === 'pharmacie'
+  ).length;
 
   const getLocationName = (locId: string) =>
     storageLocations.find((l) => l.id === locId)?.name || locId;
@@ -376,8 +425,8 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             Seul l’administrateur crée les comptes utilisateurs et attribue un
-            rôle métier (Gérant, Pharmacie, PGP ou Caissière) ainsi que le
-            service affecté.
+            rôle métier (Gérant, Pharmacie, PGP, Caissière Bureau d’entrée ou
+            Caissière Pharmacie) ainsi que le service affecté.
           </p>
         </div>
 
@@ -427,7 +476,7 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
       )}
 
       {/* KPI Summary Strip by Role */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 bg-white border border-slate-200 rounded-xl divide-y xl:divide-y-0 xl:divide-x divide-slate-200">
         <div className="p-4">
           <span className="text-xs text-slate-500 block">Total comptes</span>
           <span className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
@@ -453,9 +502,19 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
           </span>
         </div>
         <div className="p-4">
-          <span className="text-xs text-slate-500 block">Caissière</span>
+          <span className="text-xs text-slate-500 block">
+            Caissière Bureau d’entrée
+          </span>
           <span className="text-xl font-bold font-mono tabular-nums text-teal-800 mt-1 block">
-            {caissiereCount}
+            {caissiereBeCount}
+          </span>
+        </div>
+        <div className="p-4">
+          <span className="text-xs text-slate-500 block">
+            Caissière Pharmacie
+          </span>
+          <span className="text-xl font-bold font-mono tabular-nums text-teal-800 mt-1 block">
+            {caissierePhCount}
           </span>
         </div>
       </div>
@@ -521,14 +580,25 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setRoleFilter('caissiere')}
+              onClick={() => setRoleFilter('caissiere_bureau_entree')}
               className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                roleFilter === 'caissiere'
+                roleFilter === 'caissiere_bureau_entree'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Caissière ({caissiereCount})
+              Caissière Bureau d’entrée ({caissiereBeCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoleFilter('caissiere_pharmacie')}
+              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                roleFilter === 'caissiere_pharmacie'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Caissière Pharmacie ({caissierePhCount})
             </button>
           </div>
         </div>
@@ -548,8 +618,9 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
                 Aucun compte utilisateur créé pour le moment
               </h2>
               <p className="text-xs text-slate-500 leading-relaxed">
-                Créez les comptes de votre équipe selon les 4 rôles métier :
-                Gérant, Pharmacie, PGP et Caissière.
+                Créez les comptes de votre équipe selon les 5 rôles métier :
+                Gérant, Pharmacie, PGP, Caissière Bureau d’entrée et Caissière
+                Pharmacie.
               </p>
             </div>
             <button
@@ -591,7 +662,7 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span className="font-semibold text-teal-800">
-                        {getRoleLabel(u.userRole)}
+                        {getRoleLabel(u.userRole, u.pole)}
                       </span>
                     </td>
                     <td className="py-3 px-4">
@@ -683,7 +754,8 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Définissez les identifiants de connexion et attribuez un rôle
-                  (Gérant, Pharmacie, PGP ou Caissière).
+                  (Gérant, Pharmacie, PGP, Caissière Bureau d’entrée ou
+                  Caissière Pharmacie).
                 </p>
               </div>
               <button
@@ -780,12 +852,12 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {ROLE_OPTIONS.map((opt) => {
                     const Icon = opt.icon;
-                    const selected = userRole === opt.id;
+                    const selected = selectedRoleKey === opt.id;
                     return (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setUserRole(opt.id)}
+                        onClick={() => setSelectedRoleKey(opt.id)}
                         className={`flex items-start gap-2.5 p-3 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
                           selected
                             ? 'border-teal-600 bg-teal-50/60 text-slate-900'
@@ -807,63 +879,8 @@ export const UsersManagementModule: React.FC<UsersManagementModuleProps> = ({
                 </div>
               </div>
 
-              {/* Caisse affectée si rôle = Caissière */}
-              {userRole === 'caissiere' && (
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
-                  <div>
-                    <span className="text-xs font-semibold text-slate-800 block">
-                      Service Caisse affecté *
-                    </span>
-                    <span className="text-[11px] text-slate-500">
-                      Choisissez la caisse sur laquelle cette caissière encaisse
-                      les factures (sans accès à la facturation).
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setCashierPole('bureau_entree')}
-                      className={`flex items-center gap-2.5 p-3 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
-                        cashierPole === 'bureau_entree'
-                          ? 'border-teal-600 bg-white text-slate-900 font-semibold'
-                          : 'border-slate-200 bg-white/60 text-slate-600 hover:border-slate-300'
-                      }`}
-                    >
-                      <Building2 className="w-4 h-4 text-teal-700 shrink-0" />
-                      <div>
-                        <span className="block font-semibold text-slate-900">
-                          Caisse Bureau d’entrée
-                        </span>
-                        <span className="text-[11px] text-slate-500 font-normal">
-                          Encaissement actes médicaux
-                        </span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCashierPole('pharmacie')}
-                      className={`flex items-center gap-2.5 p-3 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
-                        cashierPole === 'pharmacie'
-                          ? 'border-teal-600 bg-white text-slate-900 font-semibold'
-                          : 'border-slate-200 bg-white/60 text-slate-600 hover:border-slate-300'
-                      }`}
-                    >
-                      <Pill className="w-4 h-4 text-teal-700 shrink-0" />
-                      <div>
-                        <span className="block font-semibold text-slate-900">
-                          Caisse Pharmacie
-                        </span>
-                        <span className="text-[11px] text-slate-500 font-normal">
-                          Encaissement médicaments
-                        </span>
-                      </div>
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {/* Lieux de stockage autorisés pour rôle Pharmacie */}
-              {userRole === 'pharmacie' && (
+              {selectedRoleKey === 'pharmacie' && (
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div>

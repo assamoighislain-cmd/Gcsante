@@ -1590,7 +1590,7 @@ export async function createApiApp(): Promise<Express> {
     if (!isValidOperationalRole(userRole)) {
       res.status(400).json({
         error:
-          'Rôle utilisateur invalide. Choisissez parmi : Gérant, Pharmacie, PGP ou Caissière.',
+          'Rôle utilisateur invalide. Choisissez parmi : Gérant, Pharmacie, PGP, Caissière Bureau d’entrée ou Caissière Pharmacie.',
       });
       return;
     }
@@ -1708,7 +1708,7 @@ export async function createApiApp(): Promise<Express> {
       if (!isValidOperationalRole(userRole)) {
         res.status(400).json({
           error:
-            'Rôle utilisateur invalide. Choisissez parmi : Gérant, Pharmacie, PGP ou Caissière.',
+            'Rôle utilisateur invalide. Choisissez parmi : Gérant, Pharmacie, PGP, Caissière Bureau d’entrée ou Caissière Pharmacie.',
         });
         return;
       }

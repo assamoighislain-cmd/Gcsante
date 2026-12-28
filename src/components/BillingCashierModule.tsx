@@ -1405,12 +1405,20 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                 filteredPendingInvoices.map((inv) => {
                   const isSelected = activePendingInvoice?.id === inv.id;
                   return (
-                    <button
+                    <div
                       key={inv.id}
-                      type="button"
                       onClick={() => {
                         setSelectedPendingId(inv.id);
                         setAmountReceived(inv.patientPayable);
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedPendingId(inv.id);
+                          setAmountReceived(inv.patientPayable);
+                        }
                       }}
                       className={`w-full text-left p-4 transition-colors cursor-pointer flex items-start justify-between gap-3 ${
                         isSelected ? 'bg-teal-50/70' : 'hover:bg-slate-50'
@@ -1434,15 +1442,30 @@ export const BillingCashierModule: React.FC<BillingCashierModuleProps> = ({
                         </p>
                       </div>
 
-                      <div className="text-right shrink-0">
-                        <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                          {formatCFA(inv.patientPayable)}
-                        </span>
-                        <p className="text-[11px] text-amber-700 mt-0.5">
-                          Net à encaisser
-                        </p>
+                      <div className="text-right shrink-0 space-y-1.5">
+                        <div>
+                          <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                            {formatCFA(inv.patientPayable)}
+                          </span>
+                          <p className="text-[11px] text-amber-700 mt-0.5">
+                            Net à encaisser
+                          </p>
+                        </div>
+                        {onCancelInvoice && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenCancelInvoiceModal(inv);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                          >
+                            <Ban className="w-3 h-3" />
+                            Annuler
+                          </button>
+                        )}
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}

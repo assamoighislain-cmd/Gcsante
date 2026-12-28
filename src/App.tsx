@@ -375,7 +375,9 @@ function buildActiveUserProfile(
     id: u.id,
     fullName: u.fullName,
     userRole: 'caissiere',
-    roleLabel: 'Caissière',
+    roleLabel: isPharmacyCashier
+      ? 'Caissière Pharmacie'
+      : 'Caissière Bureau d’entrée',
     pole: isPharmacyCashier ? 'pharmacie' : 'bureau_entree',
     poleLabel: isPharmacyCashier ? 'Pharmacie' : 'Bureau d’entrée',
     service: 'caisse',
@@ -447,7 +449,9 @@ function managedUserToProfile(u: ManagedUserAccount): ActiveUserProfile {
     id: u.id,
     fullName: u.fullName,
     userRole: 'caissiere',
-    roleLabel: 'Caissière',
+    roleLabel: isPharmacyCashier
+      ? 'Caissière Pharmacie'
+      : 'Caissière Bureau d’entrée',
     pole: isPharmacyCashier ? 'pharmacie' : 'bureau_entree',
     poleLabel: isPharmacyCashier ? 'Pharmacie' : 'Bureau d’entrée',
     service: 'caisse',
@@ -2857,7 +2861,7 @@ export default function App() {
               status: 'Annulée',
               cancelledAt: nowStr,
               cancelledBy,
-              cancellationReason: reason.trim() || 'Annulation par le pharmacien',
+              cancellationReason: reason.trim() || 'Annulation de la facture',
             }
           : inv
       )
