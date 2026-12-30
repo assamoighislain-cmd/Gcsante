@@ -124,11 +124,27 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       const k = extractMonthKey(r.paidAt);
       if (k) keys.add(k);
     });
+    appointments.forEach((a) => {
+      const k = extractMonthKey(a.date);
+      if (k) keys.add(k);
+    });
+    admissions.forEach((a) => {
+      const k = extractMonthKey(a.admissionDate);
+      if (k) keys.add(k);
+    });
     const sorted = Array.from(keys).sort();
     return (
       sorted[sorted.length - 1] || new Date().toISOString().slice(0, 7)
     );
-  }, [monthlyStats, invoices, receipts, pharmacyInvoices, pharmacyReceipts]);
+  }, [
+    monthlyStats,
+    invoices,
+    receipts,
+    pharmacyInvoices,
+    pharmacyReceipts,
+    appointments,
+    admissions,
+  ]);
 
   const [selectedMonthKey, setSelectedMonthKey] =
     useState<string>(defaultMonthKey);
@@ -295,13 +311,43 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       const hasLivePharmacyDispensations =
         phReceiptsMonth.length > 0 || phInvoicesMonth.length > 0;
 
+      // Real appointments & admissions for this month (excluding cancelled appointments)
+      const monthAppointments = appointments.filter(
+        (apt) => extractMonthKey(apt.date) === monthKey
+      );
+      const validAppointments = monthAppointments.filter(
+        (apt) => apt.status !== 'Annulé'
+      );
+      const cancelledAppointments = monthAppointments.filter(
+        (apt) => apt.status === 'Annulé'
+      );
+      const validOnlineBookings = validAppointments.filter(
+        (apt) => apt.channel === 'Portail en ligne'
+      ).length;
+      const monthAdmissions = admissions.filter(
+        (adm) => extractMonthKey(adm.admissionDate) === monthKey
+      );
+
+      const hasLiveAppointments = monthAppointments.length > 0;
+      const hasLiveAdmissions = monthAdmissions.length > 0;
+
       return {
         ...base,
+        consultations: hasLiveAppointments
+          ? validAppointments.length
+          : base.consultations,
+        onlineBookings: hasLiveAppointments
+          ? validOnlineBookings
+          : base.onlineBookings,
+        admissions: hasLiveAdmissions
+          ? monthAdmissions.length
+          : base.admissions,
         revenueTotal: hasLiveFinanceRecords ? liveRevenueNet : base.revenueTotal,
         cashCollected: hasLiveFinanceRecords ? liveCashNet : base.cashCollected,
         pharmacyDispensations: hasLivePharmacyDispensations
           ? phValidReceipts.length
           : base.pharmacyDispensations,
+        cancelledAppointmentsCount: cancelledAppointments.length,
         cancelledInvoicesCount,
         cancelledInvoicesAmount,
         cancelledReceiptsCount,
@@ -613,6 +659,11 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             <span className="mx-1.5">·</span>
             <span>{digitalShare}% digital</span>
           </div>
+          {currentMonth.cancelledAppointmentsCount > 0 && (
+            <p className="mt-1.5 text-[11px] font-medium text-red-700 font-mono tabular-nums">
+              Hors {currentMonth.cancelledAppointmentsCount} RDV annulé(s)
+            </p>
+          )}
         </div>
 
         <div className="p-5">
